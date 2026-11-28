@@ -83,6 +83,8 @@ volatile uint32_t *swioConfig = nullptr;
 uint32_t swioShift = 0;
 uint32_t configDrive = 0, configRelease = 0;
 uint32_t riseThreshold = 0; // timer ticks, see setRiseThreshold()
+// The state above is shared, so the most recent begin() owns it.
+Adafruit_DAP_CH32 *owner = nullptr;
 
 __force_inline uint32_t ticks() { return TIM4->CNT; }
 __force_inline void waitUntil(uint32_t deadline) {
@@ -189,7 +191,15 @@ bool Adafruit_DAP_CH32::begin(uint16_t swio, int16_t nreset,
   perror_exit = handler;
   error_message = nullptr;
 #if defined(ARDUINO_ARCH_CH32)
-  if (!validPin(swio) || !validPin(nreset) || swio == nreset)
+  if (owner && owner != this) {
+    owner->releasePins();
+    owner->_begun = owner->_connected = false;
+    owner->_selected = owner->_prepared = false;
+  }
+  owner = nullptr;
+  // Analog aliases name the same GPIO as a digital number, so compare names.
+  if (!validPin(swio) || !validPin(nreset) ||
+      digitalPinToPinName(swio) == digitalPinToPinName(nreset))
     return fail("CH32 requires separate SWIO and RESET pins");
   timerInit();
   _mask = digitalPinToBitMask(swio);
@@ -213,6 +223,9 @@ bool Adafruit_DAP_CH32::begin(uint16_t swio, int16_t nreset,
 #endif
   pinsInit(_swio, _reset);
   releasePins();
+#if defined(ARDUINO_ARCH_CH32)
+  owner = this;
+#endif
   _begun = true;
   return true;
 }
@@ -367,12 +380,12 @@ __force_inline int Adafruit_DAP_CH32::readBit(uint32_t mask,
 void SWIO_FUNC(Adafruit_DAP_CH32::wireWrite)(uint8_t reg, uint32_t value) {
   const uint32_t mask = _mask;
   const Timing timing = _timing;
+  uint32_t saved = irqSave();
   frameBegin();
   high(mask);
   drive(mask);
   uint64_t frame = ((uint64_t)1 << 40) | ((uint64_t)(reg & 0x7f) << 33) |
                    ((uint64_t)1 << 32) | value;
-  uint32_t saved = irqSave();
   waitUntil(sendBits(mask, timing, frame, 41, ticks()));
   irqRestore(saved);
   delayMicroseconds(8);
@@ -382,12 +395,12 @@ void SWIO_FUNC(Adafruit_DAP_CH32::wireWrite)(uint8_t reg, uint32_t value) {
 bool SWIO_FUNC(Adafruit_DAP_CH32::wireRead)(uint8_t reg, uint32_t &value) {
   const uint32_t mask = _mask;
   const Timing timing = _timing;
+  uint32_t saved = irqSave();
   frameBegin();
   high(mask);
   drive(mask);
   uint32_t result = 0;
   uint32_t riseLeft = _timing.riseTimeout;
-  uint32_t saved = irqSave();
   waitUntil(
       sendBits(mask, timing, (1u << 8) | ((reg & 0x7f) << 1), 9, ticks()));
   for (int bit = 0; bit < 32; bit++) {

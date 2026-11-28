@@ -11,7 +11,7 @@
     (defined(ARDUINO_ARCH_CH32) && defined(CH32V20x))
 
 // The WCH core's ch32v20x.h defines FLASH_BASE (same 0x08000000) as a macro.
-#pragma push_macro("FLASH_BASE")
+// It stays undefined so Adafruit_DAP_CH32::FLASH_BASE works in sketches.
 #undef FLASH_BASE
 
 /** Standalone CH32V407/CH32V467 programmer using WCH single-wire debug.
@@ -152,6 +152,5 @@ private:
   bool programPage(uint32_t address, const uint8_t *data);
   bool flashAddress(uint32_t &address, uint32_t size);
 };
-#pragma pop_macro("FLASH_BASE")
 #endif
 #endif
