@@ -175,6 +175,16 @@ Adafruit_DAP_CH32::Adafruit_DAP_CH32() {
   target_device = {};
 }
 
+#if defined(ARDUINO_ARCH_CH32)
+/** Release the pins if this object still owns the shared SWIO state. */
+Adafruit_DAP_CH32::~Adafruit_DAP_CH32() {
+  if (owner == this) {
+    releasePins();
+    owner = nullptr;
+  }
+}
+#endif
+
 /** Initialize SWIO and an open-drain reset pin; both start released.
  * On a CH32V20x host this also takes over TIM4 for SWIO timing.
  * @param swio Host pin connected to target PA13/SWIO (RP2040: GPIO 0..29).

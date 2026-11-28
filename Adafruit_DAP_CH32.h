@@ -27,6 +27,9 @@ public:
   static const uint32_t PAGESIZE = 256;          ///< Programming page, bytes.
 
   Adafruit_DAP_CH32();
+#if defined(ARDUINO_ARCH_CH32)
+  ~Adafruit_DAP_CH32();
+#endif
   bool begin(uint16_t swio, int16_t nreset, ErrorHandler handler = nullptr);
   bool begin(int swclk, int swdio, int nreset, ErrorHandler handler) override;
   bool targetConnect(uint32_t unused_clock = 50) override;
