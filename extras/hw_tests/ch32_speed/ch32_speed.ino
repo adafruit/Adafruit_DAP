@@ -3,6 +3,7 @@
 #include <Adafruit_DAP.h>
 #include <Adafruit_TinyUSB.h>
 #include <examples/ch32/flash_from_header/tinyuf2_metro407.h>
+#include <string.h>
 
 Adafruit_DAP_CH32 programmer;
 const char *result = "Starting";
@@ -73,11 +74,17 @@ void setup() {
   uint8_t wrong[4];
   memcpy(wrong, firmware, sizeof(wrong));
   wrong[0]++;
+  programmer.error_message = nullptr;
   if (programmer.verifyFlash(0, wrong, sizeof(wrong))) {
     finish("FAIL: incorrect expected data accepted");
     return;
   }
-  // A verification failure must not prevent a later read from the same image.
+  if (!programmer.error_message ||
+      strcmp(programmer.error_message, "CH32 flash readback mismatch") != 0) {
+    finish("FAIL: readback did not report a byte mismatch");
+    return;
+  }
+  programmer.error_message = nullptr;
   if (!programmer.verifyFlash(0, firmware, sizeof(wrong))) {
     finish("FAIL: read after mismatch");
     return;
