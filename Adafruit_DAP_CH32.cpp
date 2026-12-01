@@ -213,7 +213,7 @@ bool Adafruit_DAP_CH32::begin(uint16_t swio, int16_t nreset,
   if (owner && owner != this) {
     owner->releasePins();
     owner->_begun = owner->_connected = false;
-    owner->_selected = owner->_prepared = false;
+    owner->_selected = owner->_prepared = owner->_loaderReady = false;
   }
   owner = nullptr;
   // Analog aliases name the same GPIO as a digital number, so compare names.
