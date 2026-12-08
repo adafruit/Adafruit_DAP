@@ -1,0 +1,231 @@
+// Serial-fed CH32V407/CH32V467 programmer on a CH32V203 host (QT Py CH32V203)
+//
+// The PC streams a firmware image over USB serial and this sketch programs it
+// into a Metro CH32V407RET or CH32V467RET over WCH single-wire SWIO.
+// See flash_from_serial.py for the host side and the protocol.
+//
+// Wiring (QT Py CH32V203 -> target):
+//   A3 -> SWIO, A0 -> nRESET, GND -> GND
+//
+// Tools > USB support: "Adafruit TinyUSB with USBD".
+//
+// Protocol (each reply is one line, ending with a newline):
+//   I: identify only, erases nothing.
+//     Reply: ID <chip> <id_hex> | ERR <message>
+//   P <address_hex> <size_dec> <crc32_hex>: start an image.
+//     Erases the image's sectors before the reply, so the host waits longer.
+//     Reply: OK <chip> | ERR <message>
+//   <page of up to 256 raw bytes>: one per page, the last may be short.
+//     Reply: K | ERR <message>
+//   After the last page, reply: DONE <ms> | ERR <message>
+
+#include <Adafruit_DAP.h>
+#include <Adafruit_TinyUSB.h>
+
+#if !defined(ARDUINO_ARCH_CH32)
+#error "This example runs on a CH32V203 host board (e.g. QT Py CH32V203)"
+#endif
+
+#define SWIO_PIN A3
+#define NRST_PIN A0
+#define READ_TIMEOUT_MS 5000 // Longest wait for a command line or one page.
+#define COMMAND_CAPACITY 64  // Longest command line, including its terminator.
+#define QUIET_MS 100         // Line must be idle this long after an error.
+
+Adafruit_DAP_CH32 programmer;
+uint8_t pageBuffer[Adafruit_DAP_CH32::PAGESIZE];
+bool programmerReady = false;
+
+enum LineStatus { LINE_OK, LINE_TOO_LONG, LINE_TIMEOUT };
+
+void setup() {
+  pinMode(LED_BUILTIN, OUTPUT);
+  Serial.begin(115200);
+  programmerReady = programmer.begin(SWIO_PIN, NRST_PIN);
+  if (!programmerReady)
+    Serial.print("ERR SWIO begin failed\n");
+  digitalWrite(LED_BUILTIN, programmerReady);
+}
+
+void loop() {
+  // Print the banner once a host opens the port. Never block waiting for it.
+  static bool bannerSent = false;
+  if (!bannerSent && Serial) {
+    Serial.print("CH32 flash_from_serial ready: send a P or I command\n");
+    bannerSent = true;
+  }
+  // An idle port keeps USB running: only read once a byte is waiting.
+  if (!Serial.available()) {
+    yield();
+    return;
+  }
+  char command[COMMAND_CAPACITY];
+  switch (readCommandLine(command, sizeof(command))) {
+  case LINE_TOO_LONG:
+    replyError("command line is too long");
+    drainUntilQuiet();
+    return;
+  case LINE_TIMEOUT:
+    replyError("timed out reading the command line");
+    drainUntilQuiet();
+    return;
+  case LINE_OK:
+    break;
+  }
+  if (command[0] == 'P')
+    programImage(command);
+  else if (command[0] == 'I')
+    identifyChip();
+  else {
+    replyError("expected a P or I command");
+    drainUntilQuiet();
+  }
+}
+
+/** Connect to the target and select it. On failure, reply ERR and reset. */
+bool connectAndSelect(uint32_t *chipId) {
+  if (!programmerReady) {
+    replyError("SWIO is not ready");
+    return false;
+  }
+  // select() rejects any chip other than CH32V407 or CH32V467.
+  if (!programmer.targetConnect() || !programmer.select(chipId)) {
+    replyError(programmer.error_message);
+    programmer.deselect();
+    return false;
+  }
+  return true;
+}
+
+/** Report the target chip without erasing or writing anything. */
+void identifyChip() {
+  uint32_t chipId;
+  if (!connectAndSelect(&chipId))
+    return;
+  Serial.printf("ID %s %08lx\n", programmer.target_device.name,
+                (unsigned long)chipId);
+  programmer.deselect();
+}
+
+/** Program one image from the P header line and the pages that follow it. */
+void programImage(const char *header) {
+  unsigned long address = 0, size = 0, expectedCrc = 0;
+  if (sscanf(header, "P %lx %lu %lx", &address, &size, &expectedCrc) != 3 ||
+      size == 0 || size > Adafruit_DAP_CH32::FLASH_SIZE) {
+    replyError("bad P header");
+    drainUntilQuiet();
+    return;
+  }
+  uint32_t startTimeMs = millis();
+
+  uint32_t chipId;
+  if (!connectAndSelect(&chipId))
+    return;
+  // program_start() erases the image's sectors. Failing here can leave them
+  // partly erased, so the image is incomplete from this point on.
+  uint32_t targetAddress = programmer.program_start(address, size);
+  if (targetAddress == UINT32_MAX)
+    return abortAfterErase(programmer.error_message);
+  Serial.printf("OK %s\n", programmer.target_device.name);
+
+  // Each page is verified by programFlash(..., true) before its K reply.
+  Adafruit_DAP_CRC32 imageCrc;
+  uint32_t offset = 0;
+  while (offset < size) {
+    uint32_t byteCount =
+        min((uint32_t)Adafruit_DAP_CH32::PAGESIZE, size - offset);
+    if (!readExact(pageBuffer, byteCount))
+      return abortAfterErase("timed out waiting for a page");
+    imageCrc.add(pageBuffer, byteCount);
+    if (!programmer.programFlash(targetAddress + offset, pageBuffer, byteCount,
+                                 true))
+      return abortAfterErase(programmer.error_message);
+    Serial.print("K\n");
+    offset += byteCount;
+  }
+
+  // Page checks cannot see bytes that changed between the PC and this board.
+  // The whole-image CRC catches those, so it stays even though pages are
+  // already verified.
+  if (imageCrc.get() != expectedCrc)
+    return abortAfterErase("image CRC32 mismatch: bytes changed in transit");
+
+  // deselect() resets the target and releases it, so the new firmware starts.
+  programmer.deselect();
+  Serial.printf("DONE %lu\n", (unsigned long)(millis() - startTimeMs));
+}
+
+/** Reply ERR and reset the target, so it boots the firmware it had before. */
+void replyError(const char *message) { Serial.printf("ERR %s\n", message); }
+
+/**
+ * Reply ERR after erasing started, then reset. The reset boots whatever is
+ * in flash, which is now a partial image. The ERR line says so, and the host
+ * must not treat the target as programmed. Reprogram it before use.
+ */
+void abortAfterErase(const char *message) {
+  Serial.printf("ERR %s; image is incomplete, the target was reset\n", message);
+  programmer.deselect();
+  drainUntilQuiet();
+}
+
+/** Discard bytes until the line has been quiet for QUIET_MS. */
+void drainUntilQuiet() {
+  uint32_t lastByteMs = millis();
+  while (millis() - lastByteMs < QUIET_MS) {
+    if (Serial.available()) {
+      Serial.read();
+      lastByteMs = millis();
+    } else {
+      yield();
+    }
+  }
+}
+
+// The CH32 core runs the USB stack from yield(). Stream timeouts never call it,
+// so these reads call yield() while they wait for the host.
+
+/**
+ * Read one command line into buffer, without its newline. A line longer than
+ * capacity - 1 is read to its newline and then reported as LINE_TOO_LONG.
+ */
+LineStatus readCommandLine(char *buffer, size_t capacity) {
+  size_t length = 0;
+  uint32_t startTimeMs = millis();
+  while (millis() - startTimeMs < READ_TIMEOUT_MS) {
+    int c = Serial.read();
+    if (c < 0) {
+      yield();
+      continue;
+    }
+    if (c == '\n') {
+      if (length > capacity - 1)
+        return LINE_TOO_LONG;
+      buffer[length] = '\0';
+      return LINE_OK;
+    }
+    if (length < capacity - 1)
+      buffer[length] = (char)c;
+    length++;
+  }
+  return LINE_TIMEOUT;
+}
+
+/** Read exactly byteCount bytes. Returns false on timeout. */
+bool readExact(uint8_t *buffer, uint32_t byteCount) {
+  uint32_t receivedCount = 0;
+  uint32_t startTimeMs = millis();
+  while (receivedCount < byteCount) {
+    if (millis() - startTimeMs >= READ_TIMEOUT_MS)
+      return false;
+    int availableCount = Serial.available();
+    if (availableCount <= 0) {
+      yield();
+      continue;
+    }
+    receivedCount += Serial.readBytes(
+        buffer + receivedCount,
+        min((uint32_t)availableCount, byteCount - receivedCount));
+  }
+  return true;
+}
