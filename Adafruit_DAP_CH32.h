@@ -23,7 +23,7 @@ class Adafruit_DAP_CH32 : public Adafruit_DAP {
 public:
   static const uint32_t FLASH_BASE =
       0x08000000; ///< Physical code-flash address.
-  static const uint32_t FLASH_SIZE = 512 * 1024; ///< Supported E-density flash.
+  static const uint32_t FLASH_SIZE = 992 * 1024; ///< CH32V407/467 code flash.
   static const uint32_t ERASE_SIZE = 4096;       ///< Erase sector, bytes.
   static const uint32_t PAGESIZE = 256;          ///< Programming page, bytes.
 

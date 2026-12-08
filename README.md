@@ -17,7 +17,7 @@ Matching guide with some more information here https://learn.adafruit.com/progra
 
 ## CH32V407/CH32V467 over single-wire debug
 
-`Adafruit_DAP_CH32` programs the 512 KiB CH32V407RET and CH32V467RET from an
+`Adafruit_DAP_CH32` programs the 992 KiB CH32V407RET and CH32V467RET from an
 RP2040 running Arduino-Pico. It uses WCH SWIO, which is different from ARM SWD;
 SWCLK is unused. The transport runs from RAM and requires Arduino-Pico's normal
 CPU-clock SysTick timer (profiling/FreeRTOS timer configurations are rejected).

@@ -3,7 +3,8 @@
 // Freestanding CH32V4x7 RAM loader. See ch32_loader.md for the build command.
 #include <stdint.h>
 #define FLASH_BASE 0x08000000u
-#define FLASH_END 0x08080000u
+// Must equal FLASH_BASE + Adafruit_DAP_CH32::FLASH_SIZE (992 KiB).
+#define FLASH_END 0x080F8000u
 #define BUFFER ((volatile uint32_t *)0x20001000u)
 #define STATUS (*(volatile uint32_t *)0x4002200cu)
 #define CONTROL (*(volatile uint32_t *)0x40022010u)

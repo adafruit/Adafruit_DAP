@@ -55,7 +55,7 @@ void setup() {
     fail("unaligned image accepted");
     return;
   }
-  if (programmer.program_start(0x0807f000, 4097) != UINT32_MAX) {
+  if (programmer.program_start(0x080f7000, 4097) != UINT32_MAX) {
     fail("past-flash range accepted");
     return;
   }
