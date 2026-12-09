@@ -44,6 +44,8 @@ PAGE_SIZE = 256
 DEFAULT_BIN_ADDRESS = 0x08010000
 PROGRESS_EVERY_PAGES = 64
 SERIAL_TIMEOUT_S = 5
+# The final flash CRC check takes about 5 s for a full 992 KiB image.
+DONE_TIMEOUT_S = 15
 # Conservative time for one 4 KiB sector erase, added to the OK reply timeout.
 ERASE_SECONDS_PER_SECTOR = 0.05
 BAUD_RATE = 115200  # Ignored by USB CDC; pyserial still wants a value.
@@ -257,6 +259,7 @@ def flash(port_name, firmware, expected_chip):
                     f"{len(firmware.data)} bytes)",
                     flush=True,
                 )
+        ser.timeout = DONE_TIMEOUT_S
         print(read_reply(ser, "DONE"))
 
 

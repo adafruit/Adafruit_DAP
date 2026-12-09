@@ -31,6 +31,12 @@
 #define READ_TIMEOUT_MS 5000 // Longest wait for a command line or one page.
 #define COMMAND_CAPACITY 64  // Longest command line, including its terminator.
 #define QUIET_MS 100         // Line must be idle this long after an error.
+// 1 also reads each page back over SWIO. Much slower; the target already
+// checks each page's CRC in flash, and the whole image is checked at the end.
+#define VERIFY_PAGES 0
+// Bytes per target CRC call. Each call must finish inside the library's 5 s
+// loader timeout; 256 KiB takes about 1.3 s.
+#define CRC_CHUNK_SIZE (256UL * 1024)
 
 Adafruit_DAP_CH32 programmer;
 uint8_t pageBuffer[Adafruit_DAP_CH32::PAGESIZE];
@@ -131,8 +137,13 @@ void programImage(const char *header) {
   }
   Serial.printf("OK %s\n", programmer.target_device.name);
 
-  // Each page is verified by programFlash(..., true) before its K reply.
+  // The target checks each page's CRC in flash before the K reply.
   Adafruit_DAP_CRC32 imageCrc;
+  // CRC of each CRC_CHUNK_SIZE piece as received, checked against flash at the
+  // end.
+  uint32_t chunkCrcs[(Adafruit_DAP_CH32::FLASH_SIZE + CRC_CHUNK_SIZE - 1) /
+                     CRC_CHUNK_SIZE];
+  Adafruit_DAP_CRC32 chunkCrc;
   uint32_t offset = 0;
   while (offset < size) {
     uint32_t byteCount =
@@ -140,18 +151,29 @@ void programImage(const char *header) {
     if (!readExact(pageBuffer, byteCount))
       return abortAfterErase("timed out waiting for a page");
     imageCrc.add(pageBuffer, byteCount);
+    chunkCrc.add(pageBuffer, byteCount);
     if (!programmer.programFlash(targetAddress + offset, pageBuffer, byteCount,
-                                 true))
+                                 VERIFY_PAGES))
       return abortAfterErase(programmer.error_message);
     Serial.print("K\n");
     offset += byteCount;
+    if (offset % CRC_CHUNK_SIZE == 0 || offset == size) {
+      chunkCrcs[(offset - 1) / CRC_CHUNK_SIZE] = chunkCrc.get();
+      chunkCrc = Adafruit_DAP_CRC32();
+    }
   }
 
   // Page checks cannot see bytes that changed between the PC and this board.
-  // The whole-image CRC catches those, so it stays even though pages are
-  // already verified.
+  // The CRC of the received bytes catches those.
   if (imageCrc.get() != expectedCrc)
     return abortAfterErase("image CRC32 mismatch: bytes changed in transit");
+  // The target computes the CRC of each chunk as it now sits in flash.
+  for (uint32_t start = 0; start < size; start += CRC_CHUNK_SIZE) {
+    uint32_t length = min((uint32_t)(size - start), (uint32_t)CRC_CHUNK_SIZE);
+    if (programmer.computeFlashCRC32(targetAddress + start, length) !=
+        chunkCrcs[start / CRC_CHUNK_SIZE])
+      return abortAfterErase("flash CRC32 mismatch");
+  }
 
   // deselect() resets the target and releases it, so the new firmware starts.
   programmer.deselect();
