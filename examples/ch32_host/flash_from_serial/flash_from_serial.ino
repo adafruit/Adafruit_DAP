@@ -170,8 +170,13 @@ void programImage(const char *header) {
   // The target computes the CRC of each chunk as it now sits in flash.
   for (uint32_t start = 0; start < size; start += CRC_CHUNK_SIZE) {
     uint32_t length = min((uint32_t)(size - start), (uint32_t)CRC_CHUNK_SIZE);
-    if (programmer.computeFlashCRC32(targetAddress + start, length) !=
-        chunkCrcs[start / CRC_CHUNK_SIZE])
+    // A failed call also returns 0, which a chunk's real CRC can be.
+    programmer.error_message = nullptr;
+    uint32_t flashCrc =
+        programmer.computeFlashCRC32(targetAddress + start, length);
+    if (programmer.error_message)
+      return abortAfterErase(programmer.error_message);
+    if (flashCrc != chunkCrcs[start / CRC_CHUNK_SIZE])
       return abortAfterErase("flash CRC32 mismatch");
   }
 
