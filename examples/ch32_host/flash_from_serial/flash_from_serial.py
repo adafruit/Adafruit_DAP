@@ -55,6 +55,7 @@ UF2_PAYLOAD_MAX = 476  # Data bytes per UF2 block.
 UF2_MAGIC_START0 = 0x0A324655
 UF2_MAGIC_START1 = 0x9E5D5157
 UF2_MAGIC_END = 0x0AB16F30
+UF2_FLAG_NOT_MAIN_FLASH = 0x00000001  # Block is not for main flash: skip it.
 
 
 class Firmware(NamedTuple):
@@ -83,13 +84,21 @@ def parse_address(text):
 def load_uf2(data):
     """Return (lowest_block_address, flat_image_bytes) for UF2 file bytes."""
     blocks = {}
+    seen_block_numbers = set()
+    expected_block_count = None
     for block_offset in range(0, len(data), UF2_BLOCK_SIZE):
         block = data[block_offset:block_offset + UF2_BLOCK_SIZE]
         if len(block) != UF2_BLOCK_SIZE:
             raise ValueError("UF2 file ends in a partial block")
-        magic0, magic1, _flags, target_address, payload_size = struct.unpack_from(
-            "<IIIII", block, 0
-        )
+        (
+            magic0,
+            magic1,
+            flags,
+            target_address,
+            payload_size,
+            block_number,
+            block_count,
+        ) = struct.unpack_from("<IIIIIII", block, 0)
         magic_end = struct.unpack_from("<I", block, UF2_BLOCK_SIZE - 4)[0]
         if (magic0, magic1, magic_end) != (
             UF2_MAGIC_START0,
@@ -99,13 +108,31 @@ def load_uf2(data):
             raise ValueError(f"bad UF2 magic at offset {block_offset:#x}")
         if payload_size > UF2_PAYLOAD_MAX:
             raise ValueError(f"UF2 payload too large at offset {block_offset:#x}")
+        if expected_block_count is None:
+            expected_block_count = block_count
+        if block_count != expected_block_count or block_number >= block_count:
+            raise ValueError(f"bad UF2 block number at offset {block_offset:#x}")
+        if block_number in seen_block_numbers:
+            raise ValueError(f"UF2 block {block_number} appears twice")
+        seen_block_numbers.add(block_number)
+        if flags & UF2_FLAG_NOT_MAIN_FLASH:
+            continue
         blocks[target_address] = block[
             UF2_HEADER_SIZE:UF2_HEADER_SIZE + payload_size
         ]
     if not blocks:
         raise ValueError("UF2 file has no blocks")
+    if len(seen_block_numbers) != expected_block_count:
+        raise ValueError(
+            f"UF2 file has {len(seen_block_numbers)} of its "
+            f"{expected_block_count} blocks"
+        )
     base_address = min(blocks)
     end_address = max(address + len(chunk) for address, chunk in blocks.items())
+    # Check the span before building the image, so a bad file cannot ask for
+    # gigabytes of memory.
+    if end_address - base_address > FLASH_SIZE:
+        raise ValueError("UF2 blocks span more than the code flash")
     image = bytearray(b"\xff" * (end_address - base_address))
     for address, chunk in blocks.items():
         start = address - base_address
