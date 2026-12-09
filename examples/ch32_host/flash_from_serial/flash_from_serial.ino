@@ -39,12 +39,10 @@ bool programmerReady = false;
 enum LineStatus { LINE_OK, LINE_TOO_LONG, LINE_TIMEOUT };
 
 void setup() {
-  pinMode(LED_BUILTIN, OUTPUT);
   Serial.begin(115200);
   programmerReady = programmer.begin(SWIO_PIN, NRST_PIN);
   if (!programmerReady)
     Serial.print("ERR SWIO begin failed\n");
-  digitalWrite(LED_BUILTIN, programmerReady);
 }
 
 void loop() {
