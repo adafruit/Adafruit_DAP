@@ -82,7 +82,7 @@ void loop() {
   }
 }
 
-/** Connect to the target and select it. On failure, reply ERR and reset. */
+/** Connect to the target and select it. On failure, reply ERR. */
 bool connectAndSelect(uint32_t *chipId) {
   if (!programmerReady) {
     replyError("SWIO is not ready");
@@ -121,11 +121,16 @@ void programImage(const char *header) {
   uint32_t chipId;
   if (!connectAndSelect(&chipId))
     return;
-  // program_start() erases the image's sectors. Failing here can leave them
-  // partly erased, so the image is incomplete from this point on.
+  // program_start() checks the range, then erases the image's sectors. A bad
+  // range fails before any erase; an erase failure can leave sectors erased.
   uint32_t targetAddress = programmer.program_start(address, size);
-  if (targetAddress == UINT32_MAX)
-    return abortAfterErase(programmer.error_message);
+  if (targetAddress == UINT32_MAX) {
+    Serial.printf("ERR %s; flash may be partly erased\n",
+                  programmer.error_message);
+    programmer.deselect();
+    drainUntilQuiet();
+    return;
+  }
   Serial.printf("OK %s\n", programmer.target_device.name);
 
   // Each page is verified by programFlash(..., true) before its K reply.
@@ -155,7 +160,7 @@ void programImage(const char *header) {
   Serial.printf("DONE %lu\n", (unsigned long)(millis() - startTimeMs));
 }
 
-/** Reply ERR and reset the target, so it boots the firmware it had before. */
+/** Send one ERR line to the host. */
 void replyError(const char *message) { Serial.printf("ERR %s\n", message); }
 
 /**

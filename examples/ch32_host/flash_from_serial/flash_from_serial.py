@@ -131,6 +131,8 @@ def load_firmware(path, address_override):
     if address_override is not None:
         address = address_override
     address = normalize_address(address)
+    if address % SECTOR_SIZE:
+        raise ValueError(f"image address {address:#x} is not on a 4 KiB sector boundary")
     if not data:
         raise ValueError("image is empty")
     if address + len(data) > FLASH_BASE + FLASH_SIZE:
