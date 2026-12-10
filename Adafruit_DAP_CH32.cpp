@@ -700,11 +700,12 @@ bool Adafruit_DAP_CH32::readMemoryFast(uint32_t addr, uint8_t *data,
     wireWrite(ABSTRACTAUTO, AUTOEXEC_DATA0);
   for (uint32_t i = 0; i < words; i++) {
     if (i == words - 1) {
-      wireWrite(ABSTRACTAUTO, 0);
-      if (!readDmi(DATA0, word))
+      // SWIO writes are not acknowledged: confirm autoexec is off before the
+      // last read, or that read would load past the block.
+      if (!writeDmiChecked(ABSTRACTAUTO, 0) || !readDmi(DATA0, word))
         return false;
     } else if (!wireRead(DATA0, word)) {
-      wireWrite(ABSTRACTAUTO, 0);
+      writeDmiChecked(ABSTRACTAUTO, 0);
       return fail("SWIO read got no answer");
     }
     memcpy(data + i * 4, &word, 4);
