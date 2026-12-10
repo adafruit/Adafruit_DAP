@@ -12,10 +12,12 @@ available in this mode.
 
 ## Required TinyUSB version
 
-Install [Adafruit TinyUSB Library 3.8.2](https://github.com/adafruit/Adafruit_TinyUSB_Arduino/releases/tag/3.8.2)
-through Arduino Library Manager. Its CH32 control-endpoint fixes are already
-included; no local driver patch is needed. Version 3.7.7's bundled driver can
-fail during USB address assignment. Use a clean build after updating the library.
+Install Adafruit TinyUSB Library 3.8.1 or later through Arduino Library
+Manager. Its CH32 control-endpoint fixes are already included; no local driver
+patch is needed. Older versions, including 3.7.7 and the 3.3.0 copy bundled
+with the WCH core, can fail during USB address assignment. Use a clean build
+after updating the library. Tested with 3.8.1 and
+[3.8.2](https://github.com/adafruit/Adafruit_TinyUSB_Arduino/releases/tag/3.8.2).
 
 Windows 8.1 and later can select the built-in WinUSB driver from the probe's
 Microsoft OS 2.0 descriptors, without Zadig or a custom INF. Use a WinUSB-capable
