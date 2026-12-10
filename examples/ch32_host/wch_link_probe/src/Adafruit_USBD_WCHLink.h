@@ -71,7 +71,8 @@ private:
   bool _attached = false;
   bool _selected = false; // library select() done, memory access allowed
   uint32_t _chipId = 0;
-  uint32_t _abstractAuto = 0; // last ABSTRACTAUTO value the host wrote
+  uint32_t _abstractAuto = 0;    // last ABSTRACTAUTO value the host wrote
+  bool _commandReplaced = false; // probe ran a command since the host's
 
   // State saved around memory reads (see saveDebugState()).
   static const uint32_t MAX_SAVED_PROGBUF = 8;

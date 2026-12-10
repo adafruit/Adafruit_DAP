@@ -210,6 +210,11 @@ bool Adafruit_USBD_WCHLink::mounted(void) { return wch_link_usb_mounted(); }
 
 /*! @brief Handle at most one command and one data packet. Call from loop(). */
 void Adafruit_USBD_WCHLink::task(void) {
+  // A USB reset ends any flash write in progress; the host must start again.
+  if (!wch_link_usb_mounted() && _dataMode != DATA_IDLE) {
+    _dataMode = DATA_IDLE;
+    _pageFill = 0;
+  }
   uint8_t *packet = nullptr;
   int length = wch_link_usb_get_data(&packet);
   if (length >= 0) {
@@ -328,6 +333,7 @@ void Adafruit_USBD_WCHLink::handleControl(uint8_t subcommand) {
 bool Adafruit_USBD_WCHLink::attach(void) {
   _attached = _selected = false;
   _abstractAuto = 0;
+  _commandReplaced = false;
   if (!_programmer->targetAttach() && !_programmer->targetConnect()) {
     _failed = true;
     return false;
@@ -346,6 +352,7 @@ bool Adafruit_USBD_WCHLink::attach(void) {
 
 /** Run one abstract command and wait for it; clear any error it raised. */
 bool Adafruit_USBD_WCHLink::runAbstract(uint32_t command) {
+  _commandReplaced = true;
   _programmer->writeDebugRegister(COMMAND_REGISTER, command);
   uint32_t started = millis();
   uint32_t status;
@@ -439,10 +446,18 @@ void Adafruit_USBD_WCHLink::handleDebugRegister(const uint8_t *payload) {
   uint8_t status = DEBUG_OK;
   if (!_attached) {
     status = DEBUG_FAILED;
+  } else if (operation == DEBUG_WRITE && reg == ABSTRACTAUTO && value &&
+             _commandReplaced) {
+    // The probe ran its own abstract commands since the host last wrote
+    // COMMAND. Autoexec would rerun the probe's command, not the host's, and
+    // writing the host's command back would run it once more. Refuse instead.
+    status = DEBUG_FAILED;
   } else if (operation == DEBUG_WRITE) {
     _programmer->writeDebugRegister(reg, value);
     if (reg == ABSTRACTAUTO) {
       _abstractAuto = value;
+    } else if (reg == COMMAND_REGISTER) {
+      _commandReplaced = false;
     }
   } else if (operation == DEBUG_READ) {
     // A second read would run the abstract command again, so read these
@@ -540,7 +555,8 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
     // anyway. Selecting again also reloads the library's RAM loader.
     uint32_t id;
     _selected = _programmer->targetConnect() && _programmer->select(&id);
-    _abstractAuto = 0; // the reset cleared it
+    _abstractAuto = 0;       // the reset cleared it
+    _commandReplaced = true; // select() runs abstract commands
     if (!_selected) {
       _failed = true;
       replyError(PROGRAM);
