@@ -13,6 +13,7 @@ jobs:
         arduino-platform:
           - 'metro_m4_tinyusb'
           - 'pico_rp2040_tinyusb'
+          - 'CH32V20x_EVT'
 
     runs-on: ubuntu-latest
 
@@ -31,6 +32,9 @@ jobs:
 
     - name: pre-install
       run: bash ci/actions_install.sh
+
+    - name: install example libraries
+      run: arduino-cli lib install "Adafruit NeoPixel"
 
     - name: test platforms
       run: python3 ci/build_platform.py ${{ matrix.arduino-platform }}
