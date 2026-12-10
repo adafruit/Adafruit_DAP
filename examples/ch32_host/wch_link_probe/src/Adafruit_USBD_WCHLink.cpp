@@ -114,6 +114,22 @@ void writeBigEndian(uint8_t *bytes, uint32_t value) {
   bytes[3] = value;
 }
 
+// A host that stops reading (or a USB reset) must not stall the probe.
+const uint32_t SEND_TIMEOUT_MS = 1000;
+
+/** Queue a packet, waiting at most SEND_TIMEOUT_MS while still mounted. */
+bool sendWithin(bool (*send)(const uint8_t *, uint16_t), const uint8_t *data,
+                uint16_t length) {
+  uint32_t started = millis();
+  while (!send(data, length)) {
+    if (!wch_link_usb_mounted() || millis() - started > SEND_TIMEOUT_MS) {
+      return false;
+    }
+    yield();
+  }
+  return true;
+}
+
 uint32_t readLittleEndian(const uint8_t *bytes) {
   return ((uint32_t)bytes[3] << 24) | ((uint32_t)bytes[2] << 16) |
          ((uint32_t)bytes[1] << 8) | bytes[0];
@@ -348,25 +364,35 @@ bool Adafruit_USBD_WCHLink::runAbstract(uint32_t command) {
  * through this probe finds its registers and debug buffers unchanged. Also
  * select the chip for memory access the first time. */
 bool Adafruit_USBD_WCHLink::saveDebugState(void) {
-  if (!_attached)
+  _savedDataValid = false;
+  _savedProgbufCount = _savedCoreCount = 0;
+  // The probe's own abstract commands replace the host's command, which a
+  // later DATA0 access would rerun while autoexec is on. Refuse instead.
+  if (!_attached || _abstractAuto)
     return false;
-  // With autoexec on, the DATA0 reads below would rerun the host's command.
-  _programmer->writeDebugRegister(ABSTRACTAUTO, 0);
   uint32_t status;
   if (!_programmer->readDebugRegister(ABSTRACTCS, status) ||
       !_programmer->readDebugRegister(DATA0, _savedData0) ||
       !_programmer->readDebugRegister(DATA1, _savedData1))
     return false;
-  _savedProgbufCount = min((status >> PROGBUF_SIZE_SHIFT) & PROGBUF_SIZE_MASK,
-                           (uint32_t)MAX_SAVED_PROGBUF);
-  for (uint32_t i = 0; i < _savedProgbufCount; i++) {
-    if (!_programmer->readDebugRegister(PROGBUF0 + i, _savedProgbuf[i]))
+  _savedDataValid = true;
+  uint32_t progbufSize = min((status >> PROGBUF_SIZE_SHIFT) & PROGBUF_SIZE_MASK,
+                             (uint32_t)MAX_SAVED_PROGBUF);
+  for (; _savedProgbufCount < progbufSize; _savedProgbufCount++) {
+    if (!_programmer->readDebugRegister(PROGBUF0 + _savedProgbufCount,
+                                        _savedProgbuf[_savedProgbufCount])) {
+      restoreDebugState();
       return false;
+    }
   }
-  for (size_t i = 0; i < sizeof(SAVED_CORE_REGISTERS); i++) {
-    if (!runAbstract(READ_CORE_REGISTER | SAVED_CORE_REGISTERS[i]) ||
-        !_programmer->readDebugRegister(DATA0, _savedCoreRegisters[i]))
+  for (; _savedCoreCount < sizeof(SAVED_CORE_REGISTERS); _savedCoreCount++) {
+    if (!runAbstract(READ_CORE_REGISTER |
+                     SAVED_CORE_REGISTERS[_savedCoreCount]) ||
+        !_programmer->readDebugRegister(DATA0,
+                                        _savedCoreRegisters[_savedCoreCount])) {
+      restoreDebugState();
       return false;
+    }
   }
   if (!_selected) {
     uint32_t id;
@@ -379,19 +405,29 @@ bool Adafruit_USBD_WCHLink::saveDebugState(void) {
   return true;
 }
 
-/** Put back everything saveDebugState() saved. */
-void Adafruit_USBD_WCHLink::restoreDebugState(void) {
-  _programmer->writeDebugRegister(ABSTRACTAUTO, 0);
-  for (size_t i = 0; i < sizeof(SAVED_CORE_REGISTERS); i++) {
+/** Put back what saveDebugState() saved, even if part of it fails.
+ * @return False if any core register could not be restored. */
+bool Adafruit_USBD_WCHLink::restoreDebugState(void) {
+  bool ok = true;
+  for (uint32_t i = 0; i < _savedCoreCount; i++) {
     _programmer->writeDebugRegister(DATA0, _savedCoreRegisters[i]);
-    runAbstract(WRITE_CORE_REGISTER | SAVED_CORE_REGISTERS[i]);
+    if (!runAbstract(WRITE_CORE_REGISTER | SAVED_CORE_REGISTERS[i])) {
+      ok = false;
+    }
   }
   for (uint32_t i = 0; i < _savedProgbufCount; i++) {
     _programmer->writeDebugRegister(PROGBUF0 + i, _savedProgbuf[i]);
   }
-  _programmer->writeDebugRegister(DATA0, _savedData0);
-  _programmer->writeDebugRegister(DATA1, _savedData1);
-  _programmer->writeDebugRegister(ABSTRACTAUTO, _abstractAuto);
+  if (_savedDataValid) {
+    _programmer->writeDebugRegister(DATA0, _savedData0);
+    _programmer->writeDebugRegister(DATA1, _savedData1);
+  }
+  _savedDataValid = false;
+  _savedProgbufCount = _savedCoreCount = 0;
+  if (!ok) {
+    _failed = true;
+  }
+  return ok;
 }
 
 /** Payload: register, 32-bit value (big endian), operation. */
@@ -434,7 +470,7 @@ void Adafruit_USBD_WCHLink::handleChipInfo(void) {
   }
   bool ok = _programmer->dap_read_block(ESIG_FLASH_SIZE, flashSize, 4) &&
             _programmer->dap_read_block(ESIG_UNIQUE_ID, uniqueId, 12);
-  restoreDebugState();
+  ok = restoreDebugState() && ok;
   if (!ok) {
     replyError(CHIP_INFO);
     return;
@@ -444,9 +480,7 @@ void Adafruit_USBD_WCHLink::handleChipInfo(void) {
     writeBigEndian(info + 4 + 4 * word, readLittleEndian(uniqueId + 4 * word));
   }
   writeBigEndian(info + 16, _chipId);
-  while (!wch_link_usb_send_reply(info, sizeof(info))) {
-    yield();
-  }
+  sendWithin(wch_link_usb_send_reply, info, sizeof(info));
 }
 
 void Adafruit_USBD_WCHLink::handleProtect(uint8_t subcommand) {
@@ -457,7 +491,7 @@ void Adafruit_USBD_WCHLink::handleProtect(uint8_t subcommand) {
       return;
     }
     bool ok = _programmer->dap_read_block(FLASH_OBR, options, 4);
-    restoreDebugState();
+    ok = restoreDebugState() && ok;
     if (!ok) {
       replyError(PROTECT);
       return;
@@ -487,21 +521,26 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
     _dataMode = DATA_IDLE;
     replyByte(PROGRAM, subcommand);
     return;
-  case WRITE_FLASH:
+  case WRITE_FLASH: {
+    // The whole region must fit in flash before anything is erased.
+    const uint32_t flashOffset = _regionAddress - Adafruit_DAP_CH32::FLASH_BASE;
     if (!_attached || _regionLength == 0 ||
+        _regionAddress < Adafruit_DAP_CH32::FLASH_BASE ||
+        _regionLength > Adafruit_DAP_CH32::FLASH_SIZE ||
+        flashOffset > Adafruit_DAP_CH32::FLASH_SIZE - _regionLength ||
         _regionAddress % Adafruit_DAP_CH32::ERASE_SIZE) {
       _failed = true;
       replyError(PROGRAM);
       return;
     }
+    // Select again for every transfer: it reloads the library's RAM loader,
+    // in case the host changed target SRAM since the last one.
+    uint32_t id;
+    _selected = _programmer->select(&id);
     if (!_selected) {
-      uint32_t id;
-      _selected = _programmer->select(&id);
-      if (!_selected) {
-        _failed = true;
-        replyError(PROGRAM);
-        return;
-      }
+      _failed = true;
+      replyError(PROGRAM);
+      return;
     }
     // Flash writes use the library's RAM loader, which overwrites core
     // registers and target SRAM; host tools reset the chip afterwards.
@@ -509,6 +548,7 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
     _received = _pageFill = _programmed = 0;
     replyByte(PROGRAM, subcommand);
     return;
+  }
   case PROGRAM_END:
     _dataMode = DATA_IDLE;
     replyByte(PROGRAM, subcommand);
@@ -523,56 +563,64 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
       return;
     }
     replyByte(PROGRAM, subcommand);
-    sendMemory();
+    if (!sendMemory()) {
+      _failed = true;
+    }
     restoreDebugState();
     return;
   }
   replyError(PROGRAM);
 }
 
-/** Stream the read region on the data endpoint, each word big endian. If a
- * read fails the stream stops short, and the host times out. */
-void Adafruit_USBD_WCHLink::sendMemory(void) {
+/** Stream the read region on the data endpoint, each word big endian.
+ * @return False if a read failed or the host stopped reading; the stream then
+ * ends short. */
+bool Adafruit_USBD_WCHLink::sendMemory(void) {
   uint8_t packet[WCH_LINK_PACKET_SIZE];
   for (uint32_t offset = 0; offset < _readLength; offset += sizeof(packet)) {
     uint32_t count = min((uint32_t)sizeof(packet), _readLength - offset);
     if (!_programmer->dap_read_block(_readAddress + offset, packet, count)) {
-      _failed = true;
-      return;
+      return false;
     }
     for (uint32_t word = 0; word < count; word += 4) {
       writeBigEndian(packet + word, readLittleEndian(packet + word));
     }
-    while (!wch_link_usb_send_data(packet, count)) {
-      yield();
+    if (!sendWithin(wch_link_usb_send_data, packet, count)) {
+      return false;
     }
   }
+  return true;
 }
 
 /** Collect flash data into pages; acknowledge every 4 KiB block. */
 void Adafruit_USBD_WCHLink::handleData(const uint8_t *packet, int length) {
   if (_dataMode != DATA_PROGRAM && _dataMode != DATA_FAILED) {
-    return; // loader bytes, or nothing expected
+    return; // loader bytes, padding after the region, or nothing expected
   }
-  // The host pads the last packet to the packet size; bytes past the
-  // region are not programmed.
-  const uint32_t paddedLength =
-      (_regionLength + Adafruit_DAP_CH32::PAGESIZE - 1) &
-      ~(Adafruit_DAP_CH32::PAGESIZE - 1);
+  // Hosts pad the last chunk; bytes past the region are not programmed. The
+  // last block is acknowledged once the region is in, whatever the padding.
   _received += length;
+  const bool regionDone = _received >= _regionLength;
   if (_dataMode == DATA_PROGRAM) {
     uint32_t count = min((uint32_t)length, sizeof(_page) - _pageFill);
     memcpy(_page + _pageFill, packet, count);
     _pageFill += count;
-    if (_pageFill == sizeof(_page) || _received >= paddedLength) {
+    if (_pageFill == sizeof(_page) || regionDone) {
       if (!programPage()) {
         _dataMode = DATA_FAILED;
         _failed = true;
       }
     }
   }
-  if (_received % BLOCK_SIZE == 0 || _received >= paddedLength) {
-    finishBlock(_dataMode == DATA_PROGRAM);
+  if (regionDone || _received % BLOCK_SIZE == 0) {
+    const bool ok = _dataMode == DATA_PROGRAM;
+    finishBlock(ok);
+    if (regionDone) {
+      if (ok) {
+        _failed = false;
+      }
+      _dataMode = DATA_DONE;
+    }
   }
 }
 
@@ -601,18 +649,14 @@ bool Adafruit_USBD_WCHLink::programPage(void) {
 
 void Adafruit_USBD_WCHLink::finishBlock(bool ok) {
   const uint8_t *status = ok ? BLOCK_OK : BLOCK_FAILED;
-  while (!wch_link_usb_send_data(status, sizeof(BLOCK_OK))) {
-    yield();
-  }
+  sendWithin(wch_link_usb_send_data, status, sizeof(BLOCK_OK));
 }
 
 void Adafruit_USBD_WCHLink::reply(uint8_t command, const uint8_t *payload,
                                   uint8_t length) {
   uint8_t packet[WCH_LINK_PACKET_SIZE] = {REPLY, command, length};
   memcpy(packet + 3, payload, length);
-  while (!wch_link_usb_send_reply(packet, 3 + length)) {
-    yield();
-  }
+  sendWithin(wch_link_usb_send_reply, packet, 3 + length);
 }
 
 void Adafruit_USBD_WCHLink::replyByte(uint8_t command, uint8_t value) {
@@ -621,9 +665,7 @@ void Adafruit_USBD_WCHLink::replyByte(uint8_t command, uint8_t value) {
 
 void Adafruit_USBD_WCHLink::replyError(uint8_t command) {
   const uint8_t packet[] = {REQUEST, ERROR_FAILED, 1, command};
-  while (!wch_link_usb_send_reply(packet, sizeof(packet))) {
-    yield();
-  }
+  sendWithin(wch_link_usb_send_reply, packet, sizeof(packet));
 }
 
 #endif

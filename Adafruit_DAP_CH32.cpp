@@ -675,7 +675,9 @@ uint32_t Adafruit_DAP_CH32::getTypeID() { return DAP_TYPEID_CH32; }
  * @return True for CH32V407RET or CH32V467RET.
  */
 bool Adafruit_DAP_CH32::select(uint32_t *id) {
-  _selected = _prepared = false;
+  // Reinstall the RAM loader on the next flash call: target SRAM may have
+  // changed since the last one.
+  _selected = _prepared = _loaderReady = false;
   if (!_connected || !id)
     return fail("Invalid selection request");
   if (!readWord(CHIP_ID, *id))

@@ -41,7 +41,13 @@ public:
 
 private:
   /// What the data endpoint is carrying.
-  enum DataMode { DATA_IDLE, DATA_DISCARD, DATA_PROGRAM, DATA_FAILED };
+  enum DataMode {
+    DATA_IDLE,
+    DATA_DISCARD,
+    DATA_PROGRAM,
+    DATA_FAILED,
+    DATA_DONE // region complete; later padding is ignored
+  };
 
   void handleCommand(const uint8_t *packet, int length);
   void handleControl(uint8_t subcommand);
@@ -50,11 +56,11 @@ private:
   void handleChipInfo(void);
   void handleProtect(uint8_t subcommand);
   void handleData(const uint8_t *packet, int length);
-  void sendMemory(void);
+  bool sendMemory(void);
   bool attach(void);
   bool runAbstract(uint32_t command);
   bool saveDebugState(void);
-  void restoreDebugState(void);
+  bool restoreDebugState(void);
   bool programPage(void);
   void finishBlock(bool ok);
   void reply(uint8_t command, const uint8_t *payload, uint8_t length);
@@ -73,6 +79,8 @@ private:
   uint32_t _savedData0 = 0, _savedData1 = 0;
   uint32_t _savedProgbuf[MAX_SAVED_PROGBUF];
   uint32_t _savedProgbufCount = 0;
+  uint32_t _savedCoreCount = 0;
+  bool _savedDataValid = false;
 
   DataMode _dataMode = DATA_IDLE;
   uint32_t _regionAddress = 0; // from command 0x01
