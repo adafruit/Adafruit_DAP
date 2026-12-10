@@ -7,10 +7,16 @@
 //
 // Wiring (QT Py CH32V203 -> target), the same three signals a WCH-LinkE uses:
 //   A3 -> SWIO (Metro JDEBUG pin 2), A0 -> nRESET (pin 10), GND -> GND (pin 3)
+// DAP UART rev A uses PA15/SWIO and PA9/nRESET through its 10-pin header.
 //
 // Tools > USB support: "Adafruit TinyUSB with USBD".
 // The USB serial port is turned off: the USBD peripheral does not have packet
 // memory for both it and the four WCH-Link endpoints.
+// Windows 8.1+ loads WinUSB automatically from the Microsoft OS descriptors;
+// no Zadig or WCH driver installation is needed for this single-interface probe.
+// Use a WinUSB-capable host tool, such as the 64-bit Windows build of wlink.
+// With TinyUF2, double-click RESET to update; 1200-baud touch needs USB serial.
+// See README.md for the required CH32 USB driver update and tested setup.
 // NeoPixel: blue = waiting for the PC, green = ready, white flicker =
 // commands, red = the last attach or flash write failed.
 //
@@ -34,8 +40,15 @@
 #error "Select Tools > USB support > 'Adafruit TinyUSB with USBD'"
 #endif
 
+#if defined(PIN_DAP_SWDIO)
+#define SWIO_PIN PIN_DAP_SWDIO
+#define NRST_PIN PIN_DAP_RESET
+#define PROBE_NEOPIXEL_PIN PIN_NEOPIXEL
+#else
 #define SWIO_PIN A3
 #define NRST_PIN A0
+#define PROBE_NEOPIXEL_PIN PA4
+#endif
 
 // Host tools find a WCH-Link by this USB vendor and product ID (RV mode).
 #define WCH_LINK_VID 0x1a86
@@ -43,23 +56,38 @@
 
 Adafruit_DAP_CH32 programmer;
 Adafruit_USBD_WCHLink wchLink;
-Adafruit_NeoPixel pixel(1, PA4, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel pixel(1, PROBE_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
 
 void setup() {
+  // The core starts USB before setup(). Disconnect while replacing its CDC
+  // configuration so the host cannot read partially updated descriptors.
+  TinyUSBDevice.detach();
+#if defined(PIN_DAP_SWDIO)
+  // DAP UART rev A: PA13/PA14 are LEDs; PA3/PB4 share the SWO/TDO net.
+  RCC_APB2PeriphClockCmd(RCC_APB2Periph_AFIO, ENABLE);
+  GPIO_PinRemapConfig(GPIO_Remap_SWJ_Disable, ENABLE);
+  pinMode(LED_RX, OUTPUT);
+  pinMode(LED_TX, OUTPUT);
+  digitalWrite(LED_RX, LOW);
+  digitalWrite(LED_TX, LOW);
+  pinMode(PIN_DAP_SWO, INPUT);
+  pinMode(PIN_DAP_TDO, INPUT);
+  pinMode(PIN_DAP_TDI, INPUT);
+  pinMode(PIN_DAP_SWCLK, INPUT);
+#endif
   pixel.begin();
   setPixel(0, 0, 20);
-
-  // The core connects to USB as a QT Py serial port before setup() runs.
-  // Disconnect while the descriptors change, so a host that already started
-  // enumerating only sees the WCH-Link device.
-  TinyUSBDevice.detach();
 
   // The WCH-Link interface must own endpoints 1 and 2, so drop the default
   // USB serial port first.
   Serial.end();
   TinyUSBDevice.setID(WCH_LINK_VID, WCH_LINK_PID);
   TinyUSBDevice.setManufacturerDescriptor("Adafruit");
+#if defined(PIN_DAP_SWDIO)
+  TinyUSBDevice.setProductDescriptor("CH32V203 DAP UART WCH-Link probe");
+#else
   TinyUSBDevice.setProductDescriptor("QT Py WCH-Link compatible probe");
+#endif
 
   if (!programmer.begin(SWIO_PIN, NRST_PIN) || !wchLink.begin(&programmer)) {
     while (true) {
@@ -97,6 +125,13 @@ void loop() {
 
 /** Set the NeoPixel to one color. */
 void setPixel(uint8_t red, uint8_t green, uint8_t blue) {
-  pixel.setPixelColor(0, pixel.Color(red, green, blue));
+  static uint32_t lastColor = UINT32_MAX;
+  uint32_t color = pixel.Color(red, green, blue);
+  // show() briefly disables interrupts; leave USB alone when nothing changed.
+  if (color == lastColor) {
+    return;
+  }
+  lastColor = color;
+  pixel.setPixelColor(0, color);
   pixel.show();
 }

@@ -193,4 +193,80 @@ usbd_class_driver_t const *usbd_app_driver_get_cb(uint8_t *driver_count) {
   return &_wch_link_driver;
 }
 
+// BOS + Microsoft OS 2.0 descriptors
+
+enum { WCH_LINK_VENDOR_REQUEST_MICROSOFT = 0x20 };
+
+#define MS_OS_20_DESC_LEN 0xA2       //!< total MS OS 2.0 descriptor set length
+#define MS_OS_20_SET_HEADER_LEN 0x0A //!< set header length
+#define MS_OS_20_COMPAT_ID_LEN 0x14  //!< compatible ID descriptor length
+/*! BOS descriptor length. */
+#define BOS_TOTAL_LEN (TUD_BOS_DESC_LEN + TUD_BOS_MICROSOFT_OS_DESC_LEN)
+
+static uint8_t const _desc_bos[] = {
+    TUD_BOS_DESCRIPTOR(BOS_TOTAL_LEN, 1),
+    TUD_BOS_MS_OS_20_DESCRIPTOR(MS_OS_20_DESC_LEN,
+                              WCH_LINK_VENDOR_REQUEST_MICROSOFT)};
+
+// This probe has one interface: apply WinUSB and its GUID at device scope,
+// without the function subset headers used for composite devices.
+static uint8_t TU_ATTR_ALIGNED(4) _desc_ms_os_20[] = {
+    // Set header: length, type, Windows version, total length
+    U16_TO_U8S_LE(MS_OS_20_SET_HEADER_LEN),
+    U16_TO_U8S_LE(MS_OS_20_SET_HEADER_DESCRIPTOR), U32_TO_U8S_LE(0x06030000),
+    U16_TO_U8S_LE(MS_OS_20_DESC_LEN),
+
+    // Compatible ID: WINUSB
+    U16_TO_U8S_LE(MS_OS_20_COMPAT_ID_LEN),
+    U16_TO_U8S_LE(MS_OS_20_FEATURE_COMPATBLE_ID), 'W', 'I', 'N', 'U', 'S', 'B',
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+
+    // Registry property: DeviceInterfaceGUIDs (REG_MULTI_SZ)
+    U16_TO_U8S_LE(MS_OS_20_DESC_LEN - MS_OS_20_SET_HEADER_LEN -
+                  MS_OS_20_COMPAT_ID_LEN),
+    U16_TO_U8S_LE(MS_OS_20_FEATURE_REG_PROPERTY), U16_TO_U8S_LE(0x0007),
+    U16_TO_U8S_LE(0x002A), // property name length: "DeviceInterfaceGUIDs\0"
+    'D', 0x00, 'e', 0x00, 'v', 0x00, 'i', 0x00, 'c', 0x00, 'e', 0x00, 'I', 0x00,
+    'n', 0x00, 't', 0x00, 'e', 0x00, 'r', 0x00, 'f', 0x00, 'a', 0x00, 'c', 0x00,
+    'e', 0x00, 'G', 0x00, 'U', 0x00, 'I', 0x00, 'D', 0x00, 's', 0x00, 0x00,
+    0x00,
+    U16_TO_U8S_LE(0x0050), // property data length
+    // "{230B5E14-AFCD-45DF-B38B-BBF31E7F176D}\0\0" in UTF-16
+    0x7b, 0x00, 0x32, 0x00, 0x33, 0x00, 0x30, 0x00, 0x42, 0x00, 0x35, 0x00,
+    0x45, 0x00, 0x31, 0x00, 0x34, 0x00, 0x2d, 0x00, 0x41, 0x00, 0x46, 0x00,
+    0x43, 0x00, 0x44, 0x00, 0x2d, 0x00, 0x34, 0x00, 0x35, 0x00, 0x44, 0x00,
+    0x46, 0x00, 0x2d, 0x00, 0x42, 0x00, 0x33, 0x00, 0x38, 0x00, 0x42, 0x00,
+    0x2d, 0x00, 0x42, 0x00, 0x42, 0x00, 0x46, 0x00, 0x33, 0x00, 0x31, 0x00,
+    0x45, 0x00, 0x37, 0x00, 0x46, 0x00, 0x31, 0x00, 0x37, 0x00, 0x36, 0x00,
+    0x44, 0x00, 0x7d, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+/// @cond
+TU_VERIFY_STATIC(sizeof(_desc_ms_os_20) == MS_OS_20_DESC_LEN,
+                 "MS OS 2.0 descriptor size");
+/// @endcond
+
+/*! @return The BOS descriptor (TinyUSB callback). */
+uint8_t const *tud_descriptor_bos_cb(void) { return _desc_bos; }
+
+/*!
+ * @brief Answer the Microsoft OS 2.0 descriptor request (TinyUSB callback).
+ * @param rhport USB port.
+ * @param stage Control transfer stage.
+ * @param request Setup packet.
+ * @return False to stall unknown requests.
+ */
+bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage,
+                               tusb_control_request_t const *request) {
+  if (stage != CONTROL_STAGE_SETUP) {
+    return true;
+  }
+  if (request->bmRequestType == 0xC0 && request->wValue == 0 &&
+      request->bRequest == WCH_LINK_VENDOR_REQUEST_MICROSOFT &&
+      request->wIndex == 7) { // MS_OS_20_DESCRIPTOR_INDEX
+    return tud_control_xfer(rhport, request, (void *)(uintptr_t)_desc_ms_os_20,
+                           MS_OS_20_DESC_LEN);
+  }
+  return false; // stall anything else
+}
+
 #endif
