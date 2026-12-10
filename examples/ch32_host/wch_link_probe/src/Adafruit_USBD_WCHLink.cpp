@@ -149,6 +149,11 @@ uint32_t readLittleEndian(const uint8_t *bytes) {
  */
 bool Adafruit_USBD_WCHLink::begin(Adafruit_DAP_CH32 *programmer) {
   _programmer = programmer;
+  // Windows uses the BOS/MS OS 2.0 descriptors to load its built-in WinUSB
+  // driver. Bump bcdDevice so earlier descriptor-less installations are
+  // retried.
+  TinyUSBDevice.setVersion(0x0210);
+  TinyUSBDevice.setDeviceVersion(0x0102);
   if (!TinyUSBDevice.addInterface(*this)) {
     return false;
   }
