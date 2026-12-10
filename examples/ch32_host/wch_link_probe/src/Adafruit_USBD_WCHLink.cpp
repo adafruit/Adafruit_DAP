@@ -412,7 +412,8 @@ bool Adafruit_USBD_WCHLink::saveDebugState(void) {
 }
 
 /** Put back what saveDebugState() saved, even if part of it fails.
- * @return False if any core register could not be restored. */
+ * @return False if any core register could not be restored; the probe then
+ * detaches, so the host sees the failure on its next request. */
 bool Adafruit_USBD_WCHLink::restoreDebugState(void) {
   bool ok = true;
   for (uint32_t i = 0; i < _savedCoreCount; i++) {
@@ -431,7 +432,10 @@ bool Adafruit_USBD_WCHLink::restoreDebugState(void) {
   _savedDataValid = false;
   _savedProgbufCount = _savedCoreCount = 0;
   if (!ok) {
+    // A memory read has no status after its data, so tell the host this way:
+    // every later request fails until it attaches again.
     _failed = true;
+    _attached = _selected = false;
   }
   return ok;
 }
