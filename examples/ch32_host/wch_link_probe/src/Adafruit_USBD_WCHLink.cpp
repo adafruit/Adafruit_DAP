@@ -533,10 +533,12 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
       replyError(PROGRAM);
       return;
     }
-    // Select again for every transfer: it reloads the library's RAM loader,
-    // in case the host changed target SRAM since the last one.
+    // Reset and halt the chip first. Running firmware may have a watchdog,
+    // which keeps counting while the core is halted and drops the debug link
+    // partway through a long write. Host tools reset the chip afterwards
+    // anyway. Selecting again also reloads the library's RAM loader.
     uint32_t id;
-    _selected = _programmer->select(&id);
+    _selected = _programmer->targetConnect() && _programmer->select(&id);
     if (!_selected) {
       _failed = true;
       replyError(PROGRAM);
