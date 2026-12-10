@@ -42,7 +42,9 @@ Adafruit_DAP_CH32 programmer;
 uint8_t pageBuffer[Adafruit_DAP_CH32::PAGESIZE];
 bool programmerReady = false;
 
-enum LineStatus { LINE_OK, LINE_TOO_LONG, LINE_TIMEOUT };
+// PORT_CLOSED: the host dropped DTR. A retry then starts a new transfer.
+enum LineStatus { LINE_OK, LINE_TOO_LONG, LINE_TIMEOUT, LINE_PORT_CLOSED };
+enum ReadStatus { READ_OK, READ_TIMEOUT, READ_PORT_CLOSED };
 
 void setup() {
   Serial.begin(115200);
@@ -72,6 +74,9 @@ void loop() {
   case LINE_TIMEOUT:
     replyError("timed out reading the command line");
     drainUntilQuiet();
+    return;
+  case LINE_PORT_CLOSED:
+    discardReceivedBytes();
     return;
   case LINE_OK:
     break;
@@ -148,8 +153,14 @@ void programImage(const char *header) {
   while (offset < size) {
     uint32_t byteCount =
         min((uint32_t)Adafruit_DAP_CH32::PAGESIZE, size - offset);
-    if (!readExact(pageBuffer, byteCount))
+    switch (readExact(pageBuffer, byteCount)) {
+    case READ_TIMEOUT:
       return abortAfterErase("timed out waiting for a page");
+    case READ_PORT_CLOSED:
+      return abortPortClosed();
+    case READ_OK:
+      break;
+    }
     imageCrc.add(pageBuffer, byteCount);
     chunkCrc.add(pageBuffer, byteCount);
     if (!programmer.programFlash(targetAddress + offset, pageBuffer, byteCount,
@@ -199,6 +210,22 @@ void abortAfterErase(const char *message) {
   drainUntilQuiet();
 }
 
+/**
+ * The host closed the port mid-transfer. Reset the target, which now holds a
+ * partial image, and drop the old host's bytes. No reply and no quiet wait,
+ * so the next host's first command is read.
+ */
+void abortPortClosed() {
+  programmer.deselect();
+  discardReceivedBytes();
+}
+
+/** Discard the bytes already received. */
+void discardReceivedBytes() {
+  while (Serial.available())
+    Serial.read();
+}
+
 /** Discard bytes until the line has been quiet for QUIET_MS. */
 void drainUntilQuiet() {
   uint32_t lastByteMs = millis();
@@ -223,6 +250,8 @@ LineStatus readCommandLine(char *buffer, size_t capacity) {
   size_t length = 0;
   uint32_t startTimeMs = millis();
   while (millis() - startTimeMs < READ_TIMEOUT_MS) {
+    if (!Serial.dtr())
+      return LINE_PORT_CLOSED;
     int c = Serial.read();
     if (c < 0) {
       yield();
@@ -241,13 +270,15 @@ LineStatus readCommandLine(char *buffer, size_t capacity) {
   return LINE_TIMEOUT;
 }
 
-/** Read exactly byteCount bytes. Returns false on timeout. */
-bool readExact(uint8_t *buffer, uint32_t byteCount) {
+/** Read exactly byteCount bytes, unless the wait times out or DTR drops. */
+ReadStatus readExact(uint8_t *buffer, uint32_t byteCount) {
   uint32_t receivedCount = 0;
   uint32_t startTimeMs = millis();
   while (receivedCount < byteCount) {
     if (millis() - startTimeMs >= READ_TIMEOUT_MS)
-      return false;
+      return READ_TIMEOUT;
+    if (!Serial.dtr())
+      return READ_PORT_CLOSED;
     int availableCount = Serial.available();
     if (availableCount <= 0) {
       yield();
@@ -257,5 +288,5 @@ bool readExact(uint8_t *buffer, uint32_t byteCount) {
         buffer + receivedCount,
         min((uint32_t)availableCount, byteCount - receivedCount));
   }
-  return true;
+  return READ_OK;
 }
