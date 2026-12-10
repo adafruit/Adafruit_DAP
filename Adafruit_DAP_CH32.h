@@ -44,6 +44,7 @@ public:
   bool dap_disconnect() override;
   bool dap_reset_target() override;
   bool dap_read_block(uint32_t addr, uint8_t *data, int size) override;
+  bool readMemoryFast(uint32_t addr, uint8_t *data, uint32_t size);
   void erase() override;
   uint32_t program_start(uint32_t addr, uint32_t size) override;
   void programBlock(uint32_t addr, const uint8_t *buf, uint32_t size) override;
@@ -92,6 +93,7 @@ private:
     COMMAND_READ = 0x00220000,
     COMMAND_WRITE = 0x00230000,
     COMMAND_EXECUTE = 0x00240000,
+    AUTOEXEC_DATA0 = 1, ///< ABSTRACTAUTO: a DATA0 access reruns the command.
     REG_S0 = 0x1008,
     REG_S1 = 0x1009,
     REG_A0 = 0x100a,
@@ -150,6 +152,9 @@ private:
   // The reader performs exactly one load, then publishes DATA0 and next DATA1.
   static constexpr uint32_t BLOCK_READER[] = {0x40044180, 0xc1040411,
                                               0x9002c180};
+  // The fast reader also adds each word to a2, so a whole run can be checked.
+  static constexpr uint32_t FAST_READER[] = {0x40044180, 0xc1040411, 0x9626c180,
+                                             0x00019002};
   uint16_t _swio = 0;
   int16_t _reset = -1;
   uint32_t _mask = 0;

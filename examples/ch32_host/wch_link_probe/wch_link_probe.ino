@@ -14,9 +14,9 @@
 // NeoPixel: blue = waiting for the PC, green = ready, white flicker =
 // commands, red = the last attach or flash write failed.
 //
-// Memory reads run at about 4 KiB/s. A CH32V467 running CircuitPython drops
-// its debug connection after about 35 s halted, so a dump larger than about
-// 120 KB stops partway. Reset the target first (wlink reset), then dump.
+// Memory reads run at about 35 KiB/s, so a full flash dump takes under 30 s.
+// A CH32V467 running CircuitPython drops its debug connection after about
+// 35 s halted; flash writes reset the target first to avoid that.
 
 // Include NeoPixel first: its timing-critical code must stay in the
 // CH32V203's fast flash (the first 32 KB).

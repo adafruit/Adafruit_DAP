@@ -19,6 +19,18 @@ reader:
   c.sw s0, 0(a1)
   c.ebreak
 
+.section .text.fast_reader,"ax"
+.global fast_reader
+fast_reader:
+  c.lw s0, 0(a1)
+  c.lw s1, 0(s0)
+  c.addi s0, 4
+  c.sw s1, 0(a0)
+  c.sw s0, 0(a1)
+  c.add a2, s1
+  c.ebreak
+  c.nop
+
 .section .text.ram_writer,"ax"
 .global ram_writer
 ram_writer:

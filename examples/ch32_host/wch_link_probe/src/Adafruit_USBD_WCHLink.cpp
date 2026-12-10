@@ -83,6 +83,7 @@ const uint32_t PROGBUF_SIZE_SHIFT = 24, PROGBUF_SIZE_MASK = 0x1f;
 const uint32_t READ_CORE_REGISTER = 0x00221000; // 32-bit transfer, GPR x0
 const uint32_t WRITE_CORE_REGISTER = 0x00231000;
 const uint32_t ABSTRACT_TIMEOUT_MS = 100;
+const uint32_t READ_CHUNK_SIZE = 1024; // fast reads checked per chunk
 
 // Supported chips: CH32V407 and CH32V467, any package and revision.
 const uint32_t CHIP_SERIES_MASK = 0xfff00000;
@@ -575,21 +576,28 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
   replyError(PROGRAM);
 }
 
-/** Stream the read region on the data endpoint, each word big endian.
- * @return False if a read failed or the host stopped reading; the stream then
- * ends short. */
+/** Stream the read region on the data endpoint, each word big endian. Reads
+ * go in chunks with the fast reader, falling back to the checked block read
+ * if a chunk fails its check.
+ * @return False if both reads failed or the host stopped reading; the stream
+ * then ends short. */
 bool Adafruit_USBD_WCHLink::sendMemory(void) {
-  uint8_t packet[WCH_LINK_PACKET_SIZE];
-  for (uint32_t offset = 0; offset < _readLength; offset += sizeof(packet)) {
-    uint32_t count = min((uint32_t)sizeof(packet), _readLength - offset);
-    if (!_programmer->dap_read_block(_readAddress + offset, packet, count)) {
+  static uint8_t chunk[READ_CHUNK_SIZE];
+  for (uint32_t offset = 0; offset < _readLength; offset += sizeof(chunk)) {
+    uint32_t address = _readAddress + offset;
+    uint32_t count = min((uint32_t)sizeof(chunk), _readLength - offset);
+    if (!_programmer->readMemoryFast(address, chunk, count) &&
+        !_programmer->dap_read_block(address, chunk, count)) {
       return false;
     }
     for (uint32_t word = 0; word < count; word += 4) {
-      writeBigEndian(packet + word, readLittleEndian(packet + word));
+      writeBigEndian(chunk + word, readLittleEndian(chunk + word));
     }
-    if (!sendWithin(wch_link_usb_send_data, packet, count)) {
-      return false;
+    for (uint32_t sent = 0; sent < count; sent += WCH_LINK_PACKET_SIZE) {
+      uint32_t length = min((uint32_t)WCH_LINK_PACKET_SIZE, count - sent);
+      if (!sendWithin(wch_link_usb_send_data, chunk + sent, length)) {
+        return false;
+      }
     }
   }
   return true;

@@ -10,6 +10,7 @@
 #include "Adafruit_DAP_CH32_loader.h"
 
 constexpr uint32_t Adafruit_DAP_CH32::BLOCK_READER[];
+constexpr uint32_t Adafruit_DAP_CH32::FAST_READER[];
 constexpr uint32_t Adafruit_DAP_CH32::RAM_WRITER[];
 #endif
 
@@ -665,6 +666,59 @@ bool Adafruit_DAP_CH32::loadBlock(const uint32_t *program, uint32_t words,
       return false;
   }
   return writeDmiChecked(DATA1, address);
+}
+
+/** Read target memory with one SWIO read per word. Each DATA0 read runs the
+ * reader again (abstract command autoexec), so the words are not confirmed one
+ * by one. Instead the reader adds every word to a2, and the run is accepted
+ * only if a2 matches the sum of the words received, DATA1 ends one word past
+ * the block, and no abstract command failed. Uses s0, s1, a0, a1 and a2.
+ * @param addr Word-aligned target address.
+ * @param data Receives size bytes.
+ * @param size Byte count, a multiple of 4.
+ * @return False on any failed check (see error_message); data is then
+ * incomplete and the caller can fall back to dap_read_block().
+ */
+bool Adafruit_DAP_CH32::readMemoryFast(uint32_t addr, uint8_t *data,
+                                       uint32_t size) {
+  if (!_selected || addr % 4 || size % 4 || (!data && size) ||
+      size > UINT32_MAX - addr)
+    return fail("Invalid CH32 fast memory read");
+  if (!size)
+    return true;
+  if (!loadBlock(FAST_READER, sizeof(FAST_READER) / sizeof(uint32_t), addr) ||
+      !writeRegister(REG_A2, 0))
+    return false;
+  // The first run loads word 0. With autoexec on, reading word n runs the
+  // reader for word n + 1; autoexec goes off before the last word, so the
+  // reader never loads past the block.
+  wireWrite(COMMAND, COMMAND_EXECUTE);
+  if (!waitAbstract())
+    return false;
+  uint32_t words = size / 4, sum = 0, word;
+  if (words > 1)
+    wireWrite(ABSTRACTAUTO, AUTOEXEC_DATA0);
+  for (uint32_t i = 0; i < words; i++) {
+    if (i == words - 1) {
+      wireWrite(ABSTRACTAUTO, 0);
+      if (!readDmi(DATA0, word))
+        return false;
+    } else if (!wireRead(DATA0, word)) {
+      wireWrite(ABSTRACTAUTO, 0);
+      return fail("SWIO read got no answer");
+    }
+    memcpy(data + i * 4, &word, 4);
+    sum += word;
+  }
+  uint32_t next, targetSum;
+  if (!waitAbstract() || !readDmi(DATA1, next) ||
+      !readRegister(REG_A2, targetSum))
+    return false;
+  if (next != addr + size)
+    return fail("CH32 fast read did not run once per word");
+  if (targetSum != sum)
+    return fail("CH32 fast read checksum mismatch");
+  return true;
 }
 
 /** Return this driver's common DAP type identifier. */
