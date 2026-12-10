@@ -24,7 +24,8 @@ The helper neither unlocks flash nor touches option bytes; the host owns unlock,
 lock, and the exact requested image range. The public programming API retains
 byte-for-byte verification by default; CRC-only programming is explicit.
 
-Rebuild from the repository root with WCH GCC 15.0.0:
+Rebuild from the repository root with WCH GCC 15.2.0 (it rebuilds the earlier
+15.0.0 header byte for byte):
 
 ```sh
 riscv32-wch-elf-gcc -Os -march=rv32imac -mabi=ilp32 -mno-relax \

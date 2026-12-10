@@ -622,7 +622,7 @@ bool Adafruit_DAP_CH32::loadBlock(const uint32_t *program, uint32_t words,
 /** Return this driver's common DAP type identifier. */
 uint32_t Adafruit_DAP_CH32::getTypeID() { return DAP_TYPEID_CH32; }
 
-/** Identify a supported 512 KiB Metro target before allowing flash changes.
+/** Identify a supported 992 KiB Metro target before allowing flash changes.
  * @param id Receives the complete chip identifier, including revision.
  * @return True for CH32V407RET or CH32V467RET.
  */
