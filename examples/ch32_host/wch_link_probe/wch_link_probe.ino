@@ -16,7 +16,7 @@
 // no Zadig or WCH driver installation is needed for this single-interface probe.
 // Use a WinUSB-capable host tool, such as the 64-bit Windows build of wlink.
 // With TinyUF2, double-click RESET to update; 1200-baud touch needs USB serial.
-// See README.md for the required CH32 USB driver update and tested setup.
+// See README.md for the required TinyUSB version and tested setup.
 // NeoPixel: blue = waiting for the PC, green = ready, white flicker =
 // commands, red = the last attach or flash write failed.
 //

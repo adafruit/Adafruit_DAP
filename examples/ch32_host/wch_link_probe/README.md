@@ -10,14 +10,12 @@ disabled because the peripheral cannot accommodate both CDC and the four probe
 endpoints. With TinyUF2, double-click RESET to update; 1200-baud touch is not
 available in this mode.
 
-## Required TinyUSB driver
+## Required TinyUSB version
 
-Adafruit TinyUSB Arduino 3.7.7's bundled CH32 USB driver can fail during USB
-address assignment. The tested setup uses 3.7.7 with
-`src/portable/st/stm32_fsdev/dcd_stm32_fsdev.c` replaced by the
-[upstream driver at TinyUSB commit 2e6b311](https://github.com/hathach/tinyusb/blob/2e6b3111dc5ff05c56f9b212515ba91896065946/src/portable/st/stm32_fsdev/dcd_stm32_fsdev.c).
-Use a clean build after replacing that file, or a library release containing
-these control-endpoint fixes. This driver change is outside Adafruit_DAP.
+Install [Adafruit TinyUSB Library 3.8.2](https://github.com/adafruit/Adafruit_TinyUSB_Arduino/releases/tag/3.8.2)
+through Arduino Library Manager. Its CH32 control-endpoint fixes are already
+included; no local driver patch is needed. Version 3.7.7's bundled driver can
+fail during USB address assignment. Use a clean build after updating the library.
 
 Windows 8.1 and later can select the built-in WinUSB driver from the probe's
 Microsoft OS 2.0 descriptors, without Zadig or a custom INF. Use a WinUSB-capable
@@ -37,9 +35,11 @@ comparison, and resets the target. This overwrites that flash sector; use a
 target whose firmware may be erased. A pattern test does not verify a runnable
 application, ARM SWD, JTAG or SWO.
 
-The December 10, 2026 retest passed on PR #63 base `d3a2de3` plus these changes:
-automatic WinUSB binding, a newly changed 4 KB pattern and exact readback, target
-reset, three cold USB reconnects, and another exact readback afterward. The DAP
-build used 41,216 bytes flash and 4,836 bytes static RAM. The QT Py 144 MHz build
-also compiled (41,304 bytes flash, 4,836 bytes static RAM); it was not tested on
+The December 10, 2026 retest used unmodified TinyUSB 3.8.2 and NeoPixel 1.15.6
+with the probe changes in PR #63 commit `cf4bd2d`. Automatic WinUSB binding, a
+newly changed 4 KB pattern with exact readback, and target reset passed. A cold
+USB reconnect returned to green, followed by another exact 4 KB readback and
+target reset. The DAP build used 41,684 bytes flash and 4,844 bytes static RAM.
+The QT Py 144 MHz build
+also compiled (41,772 bytes flash, 4,844 bytes static RAM); it was not tested on
 QT Py hardware.
