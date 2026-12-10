@@ -14,6 +14,8 @@ jobs:
           - 'metro_m4_tinyusb'
           - 'pico_rp2040_tinyusb'
           - 'CH32V20x_EVT'
+          - 'metro_m0'
+          - 'esp32'
 
     runs-on: ubuntu-latest
 

@@ -421,7 +421,6 @@ void targetConnect(void) {
     error(dap.error_message);
   }
 
-  char debuggername[100];
   dap.dap_get_debugger_info(debuggername);
   Serial.print(debuggername); Serial.print("\n\r");
 
