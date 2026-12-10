@@ -92,6 +92,7 @@ private:
   uint32_t _regionLength = 0;
   uint32_t _writeAddress = 0; // region latched by WRITE_FLASH
   uint32_t _writeLength = 0;
+  bool _writeFailed = false; // a finished write had a failed page
   uint32_t _readAddress = 0; // from command 0x03
   uint32_t _readLength = 0;
   uint32_t _received = 0; // data bytes received for the region, with padding
