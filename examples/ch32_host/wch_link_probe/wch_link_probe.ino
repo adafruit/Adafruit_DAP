@@ -49,6 +49,11 @@ void setup() {
   pixel.begin();
   setPixel(0, 0, 20);
 
+  // The core connects to USB as a QT Py serial port before setup() runs.
+  // Disconnect while the descriptors change, so a host that already started
+  // enumerating only sees the WCH-Link device.
+  TinyUSBDevice.detach();
+
   // The WCH-Link interface must own endpoints 1 and 2, so drop the default
   // USB serial port first.
   Serial.end();
@@ -64,6 +69,8 @@ void setup() {
       delay(250);
     }
   }
+  delay(100); // long enough for the host to see the disconnect
+  TinyUSBDevice.attach();
 }
 
 void loop() {
