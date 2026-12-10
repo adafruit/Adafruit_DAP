@@ -71,8 +71,10 @@ private:
   bool _attached = false;
   bool _selected = false; // library select() done, memory access allowed
   uint32_t _chipId = 0;
-  uint32_t _abstractAuto = 0;    // last ABSTRACTAUTO value the host wrote
-  bool _commandReplaced = false; // probe ran a command since the host's
+  uint32_t _abstractAuto = 0; // last ABSTRACTAUTO value the host wrote
+  // The probe ran an abstract command since the host last wrote COMMAND.
+  // Starts true: COMMAND's contents are unknown until the host writes it.
+  bool _commandReplaced = true;
 
   // State saved around memory reads (see saveDebugState()).
   static const uint32_t MAX_SAVED_PROGBUF = 8;
@@ -90,7 +92,8 @@ private:
   uint32_t _readLength = 0;
   uint32_t _received = 0; // data bytes received for the region, with padding
   uint32_t _pageFill = 0;
-  uint32_t _programmed = 0; // region bytes written to flash
+  uint32_t _programmed = 0;  // region bytes written to flash
+  uint32_t _ackedBlocks = 0; // 4 KiB blocks acknowledged so far
   uint8_t _page[Adafruit_DAP_CH32::PAGESIZE];
 
   uint32_t _commands = 0;

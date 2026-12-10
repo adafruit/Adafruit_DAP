@@ -332,7 +332,6 @@ void Adafruit_USBD_WCHLink::handleControl(uint8_t subcommand) {
 bool Adafruit_USBD_WCHLink::attach(void) {
   _attached = _selected = false;
   _abstractAuto = 0;
-  _commandReplaced = false;
   if (!_programmer->targetAttach() && !_programmer->targetConnect()) {
     _failed = true;
     return false;
@@ -564,7 +563,7 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
     // Flash writes use the library's RAM loader, which overwrites core
     // registers and target SRAM; host tools reset the chip afterwards.
     _dataMode = DATA_PROGRAM;
-    _received = _pageFill = _programmed = 0;
+    _received = _pageFill = _programmed = _ackedBlocks = 0;
     replyByte(PROGRAM, subcommand);
     return;
   }
@@ -634,15 +633,20 @@ void Adafruit_USBD_WCHLink::handleData(const uint8_t *packet, int length) {
       }
     }
   }
-  if (regionDone || _received % BLOCK_SIZE == 0) {
-    const bool ok = _dataMode == DATA_PROGRAM;
+  // Acknowledge each 4 KiB block once it is in, even if its boundary fell
+  // inside a packet. The block holding the region's end gets the final one.
+  const bool ok = _dataMode == DATA_PROGRAM;
+  const uint32_t lastBlock = (_regionLength - 1) / BLOCK_SIZE;
+  while (_ackedBlocks < _received / BLOCK_SIZE && _ackedBlocks < lastBlock) {
     finishBlock(ok);
-    if (regionDone) {
-      if (ok) {
-        _failed = false;
-      }
-      _dataMode = DATA_DONE;
+    _ackedBlocks++;
+  }
+  if (regionDone) {
+    finishBlock(ok);
+    if (ok) {
+      _failed = false;
     }
+    _dataMode = DATA_DONE;
   }
 }
 
