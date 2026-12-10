@@ -581,14 +581,16 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
     // registers and target SRAM; host tools reset the chip afterwards.
     _dataMode = DATA_PROGRAM;
     _received = _pageFill = _programmed = _ackedBlocks = 0;
+    _writeFailed = false;
     replyByte(PROGRAM, subcommand);
     return;
   }
   case PROGRAM_END: {
     // A write that failed or ended short is reported here.
     const bool writeFailed =
-        _dataMode == DATA_PROGRAM || _dataMode == DATA_FAILED;
+        _dataMode == DATA_PROGRAM || _dataMode == DATA_FAILED || _writeFailed;
     _dataMode = DATA_IDLE;
+    _writeFailed = false;
     if (writeFailed) {
       replyError(PROGRAM);
     } else {
@@ -679,6 +681,7 @@ void Adafruit_USBD_WCHLink::handleData(const uint8_t *packet, int length) {
     if (ok) {
       _failed = false;
     }
+    _writeFailed = !ok; // kept for PROGRAM_END
     _dataMode = DATA_DONE;
   }
 }
