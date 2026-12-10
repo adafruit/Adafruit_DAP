@@ -456,6 +456,36 @@ bool Adafruit_DAP_CH32::readDmi(uint8_t reg, uint32_t &value) {
   return fail("SWIO read did not agree");
 }
 
+/** Read a debug module register, confirmed by a second read.
+ * @param reg Debug module register address (7 bits).
+ * @param value Receives the register value; untouched on failure.
+ * @return False when the two reads never agreed (see error_message).
+ */
+bool Adafruit_DAP_CH32::readDebugRegister(uint8_t reg, uint32_t &value) {
+  return readDmi(reg, value);
+}
+
+/** Read a debug module register once. Use it where a read has side effects,
+ * such as DATA0 while abstract command autoexec is on. SWIO has no parity, so
+ * the value is not checked.
+ * @param reg Debug module register address (7 bits).
+ * @param value Receives the register value; untouched on failure.
+ * @return False when the target did not answer.
+ */
+bool Adafruit_DAP_CH32::readDebugRegisterOnce(uint8_t reg, uint32_t &value) {
+  if (!wireRead(reg, value))
+    return fail("SWIO read got no answer");
+  return true;
+}
+
+/** Write a debug module register. SWIO writes have no acknowledgement.
+ * @param reg Debug module register address (7 bits).
+ * @param value Value to write.
+ */
+void Adafruit_DAP_CH32::writeDebugRegister(uint8_t reg, uint32_t value) {
+  wireWrite(reg, value);
+}
+
 /** Write a readable debug register and confirm it before executing code. */
 bool Adafruit_DAP_CH32::writeDmiChecked(uint8_t reg, uint32_t value) {
   wireWrite(reg, value);
@@ -479,6 +509,24 @@ bool Adafruit_DAP_CH32::targetConnect(uint32_t unused_clock) {
   resetAssert(_reset);
   delay(20);
   resetRelease(_reset);
+  return haltCore();
+}
+
+/** Halt the core where it is running, without a reset, so a debugger sees
+ * the program's state. No flash or core register is changed.
+ * @return True when an authenticated halted debug module answers.
+ */
+bool Adafruit_DAP_CH32::targetAttach() {
+  error_message = nullptr;
+  _connected = _selected = _prepared = _loaderReady = false;
+  target_device = {};
+  if (!_begun)
+    return fail("Call begin before connecting");
+  return haltCore();
+}
+
+/** Enable SWIO, then halt the core and wait for the debug module. */
+bool Adafruit_DAP_CH32::haltCore() {
   if (!swioPullUpRead(_swio))
     return fail("SWIO is held low");
   wireWrite(DMSHADOWCFGR, SWIO_CONFIG);
