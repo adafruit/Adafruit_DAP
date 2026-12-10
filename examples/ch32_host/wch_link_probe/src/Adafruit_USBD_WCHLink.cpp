@@ -539,6 +539,7 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
     // anyway. Selecting again also reloads the library's RAM loader.
     uint32_t id;
     _selected = _programmer->targetConnect() && _programmer->select(&id);
+    _abstractAuto = 0; // the reset cleared it
     if (!_selected) {
       _failed = true;
       replyError(PROGRAM);
@@ -603,11 +604,14 @@ void Adafruit_USBD_WCHLink::handleData(const uint8_t *packet, int length) {
   // last block is acknowledged once the region is in, whatever the padding.
   _received += length;
   const bool regionDone = _received >= _regionLength;
-  if (_dataMode == DATA_PROGRAM) {
-    uint32_t count = min((uint32_t)length, sizeof(_page) - _pageFill);
-    memcpy(_page + _pageFill, packet, count);
+  // A packet can cross a page boundary when the host sends short packets.
+  int used = 0;
+  while (_dataMode == DATA_PROGRAM && used < length) {
+    uint32_t count = min((uint32_t)(length - used), sizeof(_page) - _pageFill);
+    memcpy(_page + _pageFill, packet + used, count);
     _pageFill += count;
-    if (_pageFill == sizeof(_page) || regionDone) {
+    used += count;
+    if (_pageFill == sizeof(_page) || (regionDone && used == length)) {
       if (!programPage()) {
         _dataMode = DATA_FAILED;
         _failed = true;
