@@ -316,11 +316,10 @@ void Adafruit_USBD_WCHLink::handleControl(uint8_t subcommand) {
     replyByte(CONTROL, MEMORY_SPLIT_DEFAULT);
     return;
   case DETACH:
-    // Like a WCH-LinkE, leave the core as it is (halted or running).
-    if (_attached) {
-      _programmer->dap_disconnect();
-      _attached = _selected = false;
-    }
+    // Like a WCH-LinkE, leave the core as it is (halted or running). Release
+    // the pins even if a failed restore already detached the probe.
+    _programmer->dap_disconnect();
+    _attached = _selected = false;
     replyByte(CONTROL, DETACH);
     return;
   }
@@ -411,29 +410,38 @@ bool Adafruit_USBD_WCHLink::saveDebugState(void) {
   return true;
 }
 
+/** SWIO writes are not acknowledged, so read the register back.
+ * @return True if the register holds the value written. */
+bool Adafruit_USBD_WCHLink::writeVerified(uint8_t reg, uint32_t value) {
+  _programmer->writeDebugRegister(reg, value);
+  uint32_t back;
+  return _programmer->readDebugRegister(reg, back) && back == value;
+}
+
 /** Put back what saveDebugState() saved, even if part of it fails.
  * @return False if any core register could not be restored; the probe then
  * detaches, so the host sees the failure on its next request. */
 bool Adafruit_USBD_WCHLink::restoreDebugState(void) {
   bool ok = true;
   for (uint32_t i = 0; i < _savedCoreCount; i++) {
-    _programmer->writeDebugRegister(DATA0, _savedCoreRegisters[i]);
-    if (!runAbstract(WRITE_CORE_REGISTER | SAVED_CORE_REGISTERS[i])) {
+    if (!writeVerified(DATA0, _savedCoreRegisters[i]) ||
+        !runAbstract(WRITE_CORE_REGISTER | SAVED_CORE_REGISTERS[i])) {
       ok = false;
     }
   }
   for (uint32_t i = 0; i < _savedProgbufCount; i++) {
-    _programmer->writeDebugRegister(PROGBUF0 + i, _savedProgbuf[i]);
+    ok = writeVerified(PROGBUF0 + i, _savedProgbuf[i]) && ok;
   }
   if (_savedDataValid) {
-    _programmer->writeDebugRegister(DATA0, _savedData0);
-    _programmer->writeDebugRegister(DATA1, _savedData1);
+    ok = writeVerified(DATA0, _savedData0) && ok;
+    ok = writeVerified(DATA1, _savedData1) && ok;
   }
   _savedDataValid = false;
   _savedProgbufCount = _savedCoreCount = 0;
   if (!ok) {
     // A memory read has no status after its data, so tell the host this way:
-    // every later request fails until it attaches again.
+    // every later request fails until it attaches again. The core stays
+    // halted; RESET or a new ATTACH recovers it.
     _failed = true;
     _attached = _selected = false;
   }
@@ -561,9 +569,13 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
     _commandReplaced = true; // select() runs abstract commands
     if (!_selected) {
       _failed = true;
+      _attached = false; // the core may not be halted now
       replyError(PROGRAM);
       return;
     }
+    // Latch the region so a later SET_WRITE_REGION cannot move this write.
+    _writeAddress = _regionAddress;
+    _writeLength = _regionLength;
     // Flash writes use the library's RAM loader, which overwrites core
     // registers and target SRAM; host tools reset the chip afterwards.
     _dataMode = DATA_PROGRAM;
@@ -571,12 +583,21 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
     replyByte(PROGRAM, subcommand);
     return;
   }
-  case PROGRAM_END:
+  case PROGRAM_END: {
+    // A write that failed or ended short is reported here.
+    const bool writeFailed =
+        _dataMode == DATA_PROGRAM || _dataMode == DATA_FAILED;
     _dataMode = DATA_IDLE;
-    replyByte(PROGRAM, subcommand);
+    if (writeFailed) {
+      replyError(PROGRAM);
+    } else {
+      replyByte(PROGRAM, subcommand);
+    }
     return;
+  }
   case READ_MEMORY:
-    if (!_attached || _readAddress % 4 || _readLength % 4) {
+    if (!_attached || _readAddress % 4 || _readLength % 4 || _readLength == 0 ||
+        _readLength > UINT32_MAX - _readAddress) {
       replyError(PROGRAM);
       return;
     }
@@ -622,7 +643,7 @@ void Adafruit_USBD_WCHLink::handleData(const uint8_t *packet, int length) {
   // Hosts pad the last chunk; bytes past the region are not programmed. The
   // last block is acknowledged once the region is in, whatever the padding.
   _received += length;
-  const bool regionDone = _received >= _regionLength;
+  const bool regionDone = _received >= _writeLength;
   // A packet can cross a page boundary when the host sends short packets.
   int used = 0;
   while (_dataMode == DATA_PROGRAM && used < length) {
@@ -640,7 +661,7 @@ void Adafruit_USBD_WCHLink::handleData(const uint8_t *packet, int length) {
   // Acknowledge each 4 KiB block once it is in, even if its boundary fell
   // inside a packet. The block holding the region's end gets the final one.
   const bool ok = _dataMode == DATA_PROGRAM;
-  const uint32_t lastBlock = (_regionLength - 1) / BLOCK_SIZE;
+  const uint32_t lastBlock = (_writeLength - 1) / BLOCK_SIZE;
   while (_ackedBlocks < _received / BLOCK_SIZE && _ackedBlocks < lastBlock) {
     finishBlock(ok);
     _ackedBlocks++;
@@ -656,15 +677,15 @@ void Adafruit_USBD_WCHLink::handleData(const uint8_t *packet, int length) {
 
 /** Program the collected page, erasing its sector first at a sector start. */
 bool Adafruit_USBD_WCHLink::programPage(void) {
-  const uint32_t address = _regionAddress + _programmed;
-  const uint32_t count = min((uint32_t)_pageFill, _regionLength - _programmed);
+  const uint32_t address = _writeAddress + _programmed;
+  const uint32_t count = min((uint32_t)_pageFill, _writeLength - _programmed);
   _pageFill = 0;
   if (count == 0) {
     return true; // padding after the region
   }
   if (_programmed % Adafruit_DAP_CH32::ERASE_SIZE == 0) {
     uint32_t sectorLength = min((uint32_t)Adafruit_DAP_CH32::ERASE_SIZE,
-                                _regionLength - _programmed);
+                                _writeLength - _programmed);
     if (_programmer->program_start(address, sectorLength) == UINT32_MAX) {
       return false;
     }

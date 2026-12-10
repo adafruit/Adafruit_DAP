@@ -33,7 +33,8 @@ public:
   uint32_t commandCount(void) const { return _commands; }
   /*! @return millis() of the last command. */
   uint32_t lastCommandMillis(void) const { return _lastCommandMillis; }
-  /*! @return True if the last attach or flash write failed. */
+  /*! @return True if the last attach, flash write, memory read or register
+   * restore failed. */
   bool lastFailed(void) const { return _failed; }
 
   uint16_t getInterfaceDescriptor(uint8_t itfnum_deprecated, uint8_t *buf,
@@ -61,6 +62,7 @@ private:
   bool runAbstract(uint32_t command);
   bool saveDebugState(void);
   bool restoreDebugState(void);
+  bool writeVerified(uint8_t reg, uint32_t value);
   bool programPage(void);
   void finishBlock(bool ok);
   void reply(uint8_t command, const uint8_t *payload, uint8_t length);
@@ -88,6 +90,8 @@ private:
   DataMode _dataMode = DATA_IDLE;
   uint32_t _regionAddress = 0; // from command 0x01
   uint32_t _regionLength = 0;
+  uint32_t _writeAddress = 0; // region latched by WRITE_FLASH
+  uint32_t _writeLength = 0;
   uint32_t _readAddress = 0; // from command 0x03
   uint32_t _readLength = 0;
   uint32_t _received = 0; // data bytes received for the region, with padding
