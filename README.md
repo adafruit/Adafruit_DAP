@@ -82,3 +82,25 @@ CRC, and filename together. Use the binary's intended load address: a TinyUF2
 application linked at `0x8000` must not be programmed at zero. See the example's
 image notice for provenance and licenses; the programmer's SWIO transport is
 derived from MIT-licensed Open Embedded Probe v0.0.58 (`license-oep.txt`).
+
+## Optional: TinyUF2 on the Adafruit Jaywalk
+
+The Jaywalk (CH32V203 debug probe) can run behind the
+[TinyUF2 bootloader](https://github.com/adafruit/tinyuf2/tree/master/ports/ch32v20x).
+Then it can be reflashed with no button: a 1200-baud touch on its USB serial
+port, or a double reset within 500 ms, mounts the `DAPBOOT` drive. This helps
+on a test farm. It is optional; the normal build does not need it.
+
+The board profile is in `extras/ch32v203_tinyuf2/`. Copy its contents into the
+installed core, for example
+`~/.arduino15/packages/ch32-community/hardware/ch32v/1.3.261109/`, merging with
+any existing `boards.local.txt` or `platform.local.txt`. Reapply it after a core
+upgrade. Then select board part **Adafruit Jaywalk (TinyUF2)**, USB
+**Adafruit TinyUSB with USBD**, clock **96MHz Internal** and upload method
+**TinyUF2**. `examples/ch32_host/cmsis_dap_probe` enables the 1200-baud touch
+with this profile.
+
+TinyUF2 takes the first 24 KB of flash, and only the first 32 KB runs without
+wait states, so the app gets 8 KB of fast flash. The profile's linker script
+keeps the USB code there and runs a few timing-critical helpers from SRAM;
+without that, the 1200-baud touch is unreliable.
