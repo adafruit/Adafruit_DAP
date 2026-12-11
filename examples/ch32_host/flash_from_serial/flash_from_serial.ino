@@ -6,6 +6,7 @@
 //
 // Wiring (QT Py CH32V203 -> target):
 //   A3 -> SWIO, A0 -> nRESET, GND -> GND
+// Adafruit Jaywalk uses its 10-pin ribbon: PA15 -> SWIO, PA9 -> nRESET.
 //
 // Tools > USB support: "Adafruit TinyUSB with USBD".
 //
@@ -26,8 +27,13 @@
 #error "This example runs on a CH32V203 host board (e.g. QT Py CH32V203)"
 #endif
 
+#if defined(PIN_DAP_SWDIO)
+#define SWIO_PIN PIN_DAP_SWDIO
+#define NRST_PIN PIN_DAP_RESET
+#else
 #define SWIO_PIN A3
 #define NRST_PIN A0
+#endif
 #define READ_TIMEOUT_MS 5000 // Longest wait for a command line or one page.
 #define COMMAND_CAPACITY 64  // Longest command line, including its terminator.
 #define QUIET_MS 100         // Line must be idle this long after an error.
@@ -47,6 +53,11 @@ enum LineStatus { LINE_OK, LINE_TOO_LONG, LINE_TIMEOUT, LINE_PORT_CLOSED };
 enum ReadStatus { READ_OK, READ_TIMEOUT, READ_PORT_CLOSED };
 
 void setup() {
+#if defined(PIN_DAP_SWDIO)
+  // Release PA15 from the host MCU's own JTAG interface.
+  RCC_APB2PeriphClockCmd(RCC_APB2Periph_AFIO, ENABLE);
+  GPIO_PinRemapConfig(GPIO_Remap_SWJ_Disable, ENABLE);
+#endif
   Serial.begin(115200);
   programmerReady = programmer.begin(SWIO_PIN, NRST_PIN);
   if (!programmerReady)
