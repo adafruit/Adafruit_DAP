@@ -8,7 +8,10 @@
 // Wiring (QT Py CH32V203 -> target):
 //   A3 -> SWDIO, A2 -> SWCLK, A0 -> nRESET
 //   TX -> target RX, RX -> target TX, GND -> GND
-// The DAP adapter board uses its built-in SWD header and PA3 for UART SWO.
+// The DAP adapter's 10-pin header also supports four-wire JTAG scans.
+// For an ESP32-S3 configured for external JTAG, use Espressif OpenOCD:
+//   openocd -f interface/cmsis-dap.cfg -c "transport select jtag" -c "adapter speed 100" -f target/esp32s3.cfg
+// The adapter uses PA3 for UART SWO when debugging over SWD.
 // Its USB serial port supports 1200-baud touch to enter TinyUF2; the QT Py
 // UART bridge is disabled because PA2/PA3 are VTREF/SWO on this adapter.
 //

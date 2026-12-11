@@ -14,6 +14,7 @@
  */
 
 #include "host_requests.h"
+#include "dap_jtag_ch32.h"
 #include "dap_swo_ch32.h"
 #include <Arduino.h>
 #include <Adafruit_DAP.h>
@@ -100,6 +101,9 @@ static uint32_t swo_request(const uint8_t *req, uint16_t len, uint8_t *resp) {
 
 /*! @brief Release trace capture when USB or the debug session disconnects. */
 void dap_host_disconnect(void) {
+#ifdef DAP_HOST_HAS_JTAG
+  dap_host_jtag_disconnect();
+#endif
 #ifdef DAP_HOST_HAS_SWO
   dap_swo_stop();
   swo_transport = 0;
@@ -183,6 +187,15 @@ uint32_t dap_host_request(uint8_t *request, uint16_t len, uint8_t *response) {
   if (request[0] == ID_DAP_DISCONNECT) {
     dap_host_disconnect();
   }
+#ifdef DAP_HOST_HAS_JTAG
+  if (len >= 2 && request[0] == ID_DAP_CONNECT && request[1] == DAP_PORT_JTAG) {
+    dap_host_disconnect(); // SWO and TDO share a header pin.
+  }
+  uint16_t jtag_length = dap_host_jtag_request(request, len, response);
+  if (jtag_length) {
+    return jtag_length;
+  }
+#endif
 #ifdef DAP_HOST_HAS_SWO
   uint32_t swo_length = swo_request(request, len, response);
   if (swo_length) {
@@ -219,6 +232,11 @@ uint32_t dap_host_request(uint8_t *request, uint16_t len, uint8_t *response) {
 
   if (len >= 2 && request[0] == ID_DAP_INFO) {
     uint8_t id = request[1];
+#ifdef DAP_HOST_HAS_JTAG
+    if (id == DAP_INFO_CAPABILITIES) {
+      response[2] |= DAP_PORT_JTAG;
+    }
+#endif
 #ifdef DAP_HOST_HAS_SWO
     if (id == DAP_INFO_CAPABILITIES) {
       response[2] |= 1 << 2; // UART SWO; no Manchester or dedicated endpoint.
