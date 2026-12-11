@@ -7,6 +7,8 @@
 //   A3 -> SWDIO, A2 -> SWCLK, A0 -> nRESET
 //   TX -> target RX, RX -> target TX, GND -> GND
 // Jaywalk's 10-pin header also supports four-wire JTAG scans.
+// On Jaywalk, yellow TX pulses when sending SWD or JTAG transfers. Yellow
+// RX pulses when a transfer returns captured data. Both go dark when idle.
 // For an ESP32-S3 configured for external JTAG, use Espressif OpenOCD:
 //   openocd -f interface/cmsis-dap.cfg -c "transport select jtag" -c "adapter speed 100" -f target/esp32s3.cfg
 // Jaywalk uses PA3 for UART SWO when debugging over SWD.

@@ -184,6 +184,15 @@ uint32_t dap_host_request(uint8_t *request, uint16_t len, uint8_t *response) {
   if (!len) {
     return 0;
   }
+#ifdef DAP_JAYWALK
+  // LED_BUILTIN is the active-high TX activity LED. Acknowledge host
+  // connection status without letting it latch that LED on after disconnect.
+  if (request[0] == ID_DAP_LED) {
+    response[0] = ID_DAP_LED;
+    response[1] = len >= 3 ? DAP_OK : DAP_ERROR;
+    return 2;
+  }
+#endif
   if (request[0] == ID_DAP_DISCONNECT) {
     dap_host_disconnect();
   }
