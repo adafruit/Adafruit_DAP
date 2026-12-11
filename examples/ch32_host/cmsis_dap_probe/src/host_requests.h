@@ -20,5 +20,6 @@
 #define DAP_HOST_MIN_IDLE_CYCLES 2
 
 uint32_t dap_host_request(uint8_t *request, uint16_t len, uint8_t *response);
+void dap_host_disconnect(void);
 
 #endif
