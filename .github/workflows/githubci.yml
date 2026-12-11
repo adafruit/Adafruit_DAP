@@ -35,8 +35,5 @@ jobs:
     - name: pre-install
       run: bash ci/actions_install.sh
 
-    - name: install example libraries
-      run: arduino-cli lib install "Adafruit NeoPixel"
-
     - name: test platforms
       run: python3 ci/build_platform.py ${{ matrix.arduino-platform }}

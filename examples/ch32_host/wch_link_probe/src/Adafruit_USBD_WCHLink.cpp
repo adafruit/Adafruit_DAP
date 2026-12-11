@@ -83,6 +83,7 @@ const uint32_t PROGBUF_SIZE_SHIFT = 24, PROGBUF_SIZE_MASK = 0x1f;
 const uint32_t READ_CORE_REGISTER = 0x00221000; // 32-bit transfer, GPR x0
 const uint32_t WRITE_CORE_REGISTER = 0x00231000;
 const uint32_t ABSTRACT_TIMEOUT_MS = 100;
+const uint32_t READ_CHUNK_SIZE = 1024; // fast reads checked per chunk
 
 // Supported chips: CH32V407 and CH32V467, any package and revision.
 const uint32_t CHIP_SERIES_MASK = 0xfff00000;
@@ -396,10 +397,8 @@ bool Adafruit_USBD_WCHLink::saveDebugState(void) {
     }
   }
   for (; _savedCoreCount < sizeof(SAVED_CORE_REGISTERS); _savedCoreCount++) {
-    if (!runAbstract(READ_CORE_REGISTER |
-                     SAVED_CORE_REGISTERS[_savedCoreCount]) ||
-        !_programmer->readDebugRegister(DATA0,
-                                        _savedCoreRegisters[_savedCoreCount])) {
+    if (!readCoreRegister(SAVED_CORE_REGISTERS[_savedCoreCount],
+                          _savedCoreRegisters[_savedCoreCount])) {
       restoreDebugState();
       return false;
     }
@@ -412,6 +411,21 @@ bool Adafruit_USBD_WCHLink::saveDebugState(void) {
       return false;
     }
   }
+  return true;
+}
+
+/** Read a core register twice, with a different value in DATA0 before each
+ * read. An idle debug module also looks like a completed command, so a lost
+ * read command would leave DATA0 unchanged; the two reads then disagree.
+ * @return True if both reads ran and agree. */
+bool Adafruit_USBD_WCHLink::readCoreRegister(uint32_t reg, uint32_t &value) {
+  uint32_t first, second;
+  if (!writeVerified(DATA0, 0) || !runAbstract(READ_CORE_REGISTER | reg) ||
+      !_programmer->readDebugRegister(DATA0, first) ||
+      !writeVerified(DATA0, ~first) || !runAbstract(READ_CORE_REGISTER | reg) ||
+      !_programmer->readDebugRegister(DATA0, second) || first != second)
+    return false;
+  value = first;
   return true;
 }
 
@@ -429,8 +443,17 @@ bool Adafruit_USBD_WCHLink::writeVerified(uint8_t reg, uint32_t value) {
 bool Adafruit_USBD_WCHLink::restoreDebugState(void) {
   bool ok = true;
   for (uint32_t i = 0; i < _savedCoreCount; i++) {
+    // An idle debug module also looks like a completed command, and a lost
+    // SWIO write of COMMAND leaves it idle. Read the register back to confirm
+    // the restore ran. DATA0 is set to a different value first, so a lost
+    // read command cannot pass. DATA0 itself is restored below.
+    uint32_t back;
     if (!writeVerified(DATA0, _savedCoreRegisters[i]) ||
-        !runAbstract(WRITE_CORE_REGISTER | SAVED_CORE_REGISTERS[i])) {
+        !runAbstract(WRITE_CORE_REGISTER | SAVED_CORE_REGISTERS[i]) ||
+        !writeVerified(DATA0, ~_savedCoreRegisters[i]) ||
+        !runAbstract(READ_CORE_REGISTER | SAVED_CORE_REGISTERS[i]) ||
+        !_programmer->readDebugRegister(DATA0, back) ||
+        back != _savedCoreRegisters[i]) {
       ok = false;
     }
   }
@@ -596,6 +619,7 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
     _dataMode = DATA_IDLE;
     _writeFailed = false;
     if (writeFailed) {
+      _failed = true;
       replyError(PROGRAM);
     } else {
       replyByte(PROGRAM, subcommand);
@@ -613,30 +637,46 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
       return;
     }
     replyByte(PROGRAM, subcommand);
-    if (!sendMemory()) {
-      _failed = true;
+    {
+      bool ok = sendMemory();
+      // A failed read can leave autoexec on, and the restore's DATA0 accesses
+      // would then rerun the reader. Without confirmation, skip the restore
+      // and detach, as a failed restore does.
+      if (writeVerified(ABSTRACTAUTO, 0)) {
+        ok = restoreDebugState() && ok;
+      } else {
+        ok = false;
+        _attached = _selected = false;
+      }
+      _failed = !ok;
     }
-    restoreDebugState();
     return;
   }
   replyError(PROGRAM);
 }
 
-/** Stream the read region on the data endpoint, each word big endian.
- * @return False if a read failed or the host stopped reading; the stream then
- * ends short. */
+/** Stream the read region on the data endpoint, each word big endian. Reads
+ * go in chunks with the fast reader, falling back to the checked block read
+ * if a chunk fails its check.
+ * @return False if both reads failed or the host stopped reading; the stream
+ * then ends short. */
 bool Adafruit_USBD_WCHLink::sendMemory(void) {
-  uint8_t packet[WCH_LINK_PACKET_SIZE];
-  for (uint32_t offset = 0; offset < _readLength; offset += sizeof(packet)) {
-    uint32_t count = min((uint32_t)sizeof(packet), _readLength - offset);
-    if (!_programmer->dap_read_block(_readAddress + offset, packet, count)) {
+  static uint8_t chunk[READ_CHUNK_SIZE];
+  for (uint32_t offset = 0; offset < _readLength; offset += sizeof(chunk)) {
+    uint32_t address = _readAddress + offset;
+    uint32_t count = min((uint32_t)sizeof(chunk), _readLength - offset);
+    if (!_programmer->readMemoryFast(address, chunk, count) &&
+        !_programmer->dap_read_block(address, chunk, count)) {
       return false;
     }
     for (uint32_t word = 0; word < count; word += 4) {
-      writeBigEndian(packet + word, readLittleEndian(packet + word));
+      writeBigEndian(chunk + word, readLittleEndian(chunk + word));
     }
-    if (!sendWithin(wch_link_usb_send_data, packet, count)) {
-      return false;
+    for (uint32_t sent = 0; sent < count; sent += WCH_LINK_PACKET_SIZE) {
+      uint32_t length = min((uint32_t)WCH_LINK_PACKET_SIZE, count - sent);
+      if (!sendWithin(wch_link_usb_send_data, chunk + sent, length)) {
+        return false;
+      }
     }
   }
   return true;
