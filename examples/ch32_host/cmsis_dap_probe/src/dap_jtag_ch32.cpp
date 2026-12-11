@@ -184,7 +184,9 @@ uint16_t dap_host_jtag_request(uint8_t *req, uint16_t len, uint8_t *resp) {
 #ifdef JAYWALK_FAST_JTAG
       clock_hz = hz;
 #endif
-      resp[1] = DAP_OK;
+      // Let the host clock handler configure SWD too. A port change can
+      // follow without another SWJ_Clock request.
+      return 0;
     }
     if (active) {
       return 2;
