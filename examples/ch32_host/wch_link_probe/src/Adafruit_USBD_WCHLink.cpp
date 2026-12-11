@@ -397,10 +397,8 @@ bool Adafruit_USBD_WCHLink::saveDebugState(void) {
     }
   }
   for (; _savedCoreCount < sizeof(SAVED_CORE_REGISTERS); _savedCoreCount++) {
-    if (!runAbstract(READ_CORE_REGISTER |
-                     SAVED_CORE_REGISTERS[_savedCoreCount]) ||
-        !_programmer->readDebugRegister(DATA0,
-                                        _savedCoreRegisters[_savedCoreCount])) {
+    if (!readCoreRegister(SAVED_CORE_REGISTERS[_savedCoreCount],
+                          _savedCoreRegisters[_savedCoreCount])) {
       restoreDebugState();
       return false;
     }
@@ -413,6 +411,21 @@ bool Adafruit_USBD_WCHLink::saveDebugState(void) {
       return false;
     }
   }
+  return true;
+}
+
+/** Read a core register twice, with a different value in DATA0 before each
+ * read. An idle debug module also looks like a completed command, so a lost
+ * read command would leave DATA0 unchanged; the two reads then disagree.
+ * @return True if both reads ran and agree. */
+bool Adafruit_USBD_WCHLink::readCoreRegister(uint32_t reg, uint32_t &value) {
+  uint32_t first, second;
+  if (!writeVerified(DATA0, 0) || !runAbstract(READ_CORE_REGISTER | reg) ||
+      !_programmer->readDebugRegister(DATA0, first) ||
+      !writeVerified(DATA0, ~first) || !runAbstract(READ_CORE_REGISTER | reg) ||
+      !_programmer->readDebugRegister(DATA0, second) || first != second)
+    return false;
+  value = first;
   return true;
 }
 
@@ -624,10 +637,19 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
       return;
     }
     replyByte(PROGRAM, subcommand);
-    if (!sendMemory()) {
-      _failed = true;
+    {
+      bool ok = sendMemory();
+      // A failed read can leave autoexec on, and the restore's DATA0 accesses
+      // would then rerun the reader. Without confirmation, skip the restore
+      // and detach, as a failed restore does.
+      if (writeVerified(ABSTRACTAUTO, 0)) {
+        ok = restoreDebugState() && ok;
+      } else {
+        ok = false;
+        _attached = _selected = false;
+      }
+      _failed = !ok;
     }
-    restoreDebugState();
     return;
   }
   replyError(PROGRAM);

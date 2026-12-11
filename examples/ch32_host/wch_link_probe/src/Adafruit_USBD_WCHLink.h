@@ -63,6 +63,7 @@ private:
   bool saveDebugState(void);
   bool restoreDebugState(void);
   bool writeVerified(uint8_t reg, uint32_t value);
+  bool readCoreRegister(uint32_t reg, uint32_t &value);
   bool programPage(void);
   void finishBlock(bool ok);
   void reply(uint8_t command, const uint8_t *payload, uint8_t length);
