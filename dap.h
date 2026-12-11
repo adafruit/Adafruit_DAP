@@ -42,6 +42,9 @@ void dap_filter_request(uint8_t *req);
 void dap_process_request(uint8_t *req, uint8_t *resp);
 void dap_clock_test(int delay);
 void dap_setup_clock(int cycles);
+#if defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
+void dap_adapter_select_fast_clock(void);
+#endif
 void dap_setup_min_clock_delay(int cycles);
 
 #endif // _DAP_H_

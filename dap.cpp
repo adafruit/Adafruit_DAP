@@ -279,6 +279,55 @@ static uint32_t dap_swd_read_fast(int size) {
 }
 
 //-----------------------------------------------------------------------------
+#if defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
+// At 96 MHz each SWCLK period has 24 core cycles. Read, write, and idle
+// loops need different padding because their GPIO and loop overhead differs.
+// These pad counts were measured on the DAP UART rev A with a 10-pin ribbon.
+static_assert(PIN_DAP_SWCLK == PB3 && PIN_DAP_SWDIO == PA15,
+              "SWD fast path requires the DAP UART pin mapping");
+#define SWD_PHASE_DELAY(n) __asm__ volatile(".rept " #n "\n nop\n .endr" ::: "memory")
+DAP_CONFIG_PERFORMANCE_ATTR
+static void dap_adapter_clock(int count) {
+  while (count-- > 0) {
+    GPIOB->BCR = GPIO_Pin_3;
+    SWD_PHASE_DELAY(11);
+    GPIOB->BSHR = GPIO_Pin_3;
+    SWD_PHASE_DELAY(6);
+  }
+}
+DAP_CONFIG_PERFORMANCE_ATTR
+static void dap_adapter_write(uint32_t value, int count) {
+  while (count-- > 0) {
+    GPIOB->BCR = GPIO_Pin_3;
+    // The upper half of BSHR clears pins; the lower half sets them.
+    uint32_t shift = ((~value) & 1U) << 4;
+    GPIOA->BSHR = ((uint32_t)GPIO_Pin_15) << shift;
+    SWD_PHASE_DELAY(9);
+    GPIOB->BSHR = GPIO_Pin_3;
+    value >>= 1;
+    SWD_PHASE_DELAY(2);
+  }
+}
+DAP_CONFIG_PERFORMANCE_ATTR
+static uint32_t dap_adapter_read(int count) {
+  uint32_t value = 0;
+  for (int bit = 0; bit < count; bit++) {
+    GPIOB->BCR = GPIO_Pin_3;
+    SWD_PHASE_DELAY(8);
+    uint32_t sample = GPIOA->INDR;
+    GPIOB->BSHR = GPIO_Pin_3;
+    value |= ((sample >> 15) & 1) << bit;
+    SWD_PHASE_DELAY(2);
+  }
+  return value;
+}
+void dap_adapter_select_fast_clock(void) {
+  dap_swd_clock = dap_adapter_clock;
+  dap_swd_write = dap_adapter_write;
+  dap_swd_read = dap_adapter_read;
+}
+#endif
+
 void dap_setup_clock(int cycles) {
   dap_clock_delay = cycles;
   if (cycles > 0) {
