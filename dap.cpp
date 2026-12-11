@@ -279,7 +279,7 @@ static uint32_t dap_swd_read_fast(int size) {
 }
 
 //-----------------------------------------------------------------------------
-#if defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
+#if defined(ARDUINO_CH32V203G6_ADAFRUIT_JAYWALK_UF2)
 // At 96 MHz each SWCLK period has 24 core cycles. Read, write, and idle
 // loops need different padding because their GPIO and loop overhead differs.
 // These pad counts were measured on the DAP UART rev A with a 10-pin ribbon.

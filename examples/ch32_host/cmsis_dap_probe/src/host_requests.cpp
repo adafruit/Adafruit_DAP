@@ -202,7 +202,7 @@ uint32_t dap_host_request(uint8_t *request, uint16_t len, uint8_t *response) {
   }
   if (len >= 5 && request[0] == ID_DAP_SWJ_CLOCK) {
     uint32_t hz = get32(&request[1]);
-#if defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
+#if defined(ARDUINO_CH32V203G6_ADAFRUIT_JAYWALK_UF2)
     if (hz >= 4000000 && SystemCoreClock == 96000000) {
       dap_adapter_select_fast_clock();
       response[0] = ID_DAP_SWJ_CLOCK;

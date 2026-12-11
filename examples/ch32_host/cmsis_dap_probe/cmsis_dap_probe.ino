@@ -90,7 +90,7 @@ void setup() {
 
 void loop() {
   usb_dap.task();
-#if defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
+#if defined(ARDUINO_CH32V203G6_ADAFRUIT_JAYWALK_UF2)
   static bool touch1200Armed = false;
   if (Serial.baud() != 1200) {
     touch1200Armed = false;
