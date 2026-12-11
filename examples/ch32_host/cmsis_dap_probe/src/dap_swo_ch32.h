@@ -9,7 +9,7 @@
 
 #if defined(CH32V20x) && defined(PIN_DAP_SWO)
 #define DAP_HOST_HAS_SWO //!< This board reserves USART2 for SWO reception.
-#define DAP_SWO_BUFFER_SIZE 1024U //!< Circular DMA trace buffer, in bytes.
+#define DAP_SWO_BUFFER_SIZE 2048U //!< Circular DMA trace buffer, in bytes.
 #define DAP_SWO_MAX_BAUD 2000000UL //!< Maximum accepted UART SWO baud rate.
 #define DAP_SWO_ACTIVE 0x01U //!< CMSIS-DAP trace capture is active.
 #define DAP_SWO_ERROR 0x40U //!< CMSIS-DAP trace stream error.
