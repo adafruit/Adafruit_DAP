@@ -65,6 +65,22 @@ void setup() {
   }
   Serial.print("PASS: invalid ranges rejected\n\r");
 
+  // The last page below the 992 KiB edge, past the old 512 KiB limit. The
+  // loader's CRC must match a CRC of the same bytes read over SWIO.
+  uint8_t lastPage[256];
+  if (!programmer.dap_read_block(0x080f7f00, lastPage, sizeof(lastPage))) {
+    fail("last page read");
+    return;
+  }
+  Adafruit_DAP_CRC32 lastPageCRC;
+  lastPageCRC.add(lastPage, sizeof(lastPage));
+  if (programmer.computeFlashCRC32(0x080f7f00, sizeof(lastPage)) !=
+      lastPageCRC.get()) {
+    fail("last page CRC");
+    return;
+  }
+  Serial.print("PASS: last flash page CRC\n\r");
+
   if (programmer.programFlash(0, bytes, sizeof(bytes))) {
     fail("unprepared write accepted");
     return;
@@ -80,7 +96,8 @@ void setup() {
     return;
   }
   programmer.deselect();
-  stage = "PASS: identify, full CRC, byte read, invalid ranges and write guards; firmware unchanged";
+  stage = "PASS: identify, full CRC, byte read, invalid ranges, last page CRC "
+          "and write guards; firmware unchanged";
   passed = true;
 }
 void loop() {
