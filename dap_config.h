@@ -35,6 +35,7 @@
 
 /*- Includes ----------------------------------------------------------------*/
 #include "Arduino.h"
+#include "dap.h"
 
 static inline void DAP_CONFIG_SWCLK_TCK_clr(void);
 static inline void DAP_CONFIG_SWCLK_TCK_set(void);
@@ -139,7 +140,11 @@ static inline void DAP_CONFIG_CH32_mode(GPIO_TypeDef *port, uint32_t mask,
 // DAP_CONFIG_PRODUCT_STR must contain "CMSIS-DAP" to be compatible with the
 // standard
 #define DAP_CONFIG_VENDOR_STR "Adafruit"
+#ifdef DAP_JAYWALK
+#define DAP_CONFIG_PRODUCT_STR "Jaywalk UART CMSIS-DAP"
+#else
 #define DAP_CONFIG_PRODUCT_STR "Generic CMSIS-DAP Adapter"
+#endif
 #define DAP_CONFIG_SER_NUM_STR "123456"
 #define DAP_CONFIG_FW_VER_STR "v0.1"
 #define DAP_CONFIG_DEVICE_VENDOR_STR NULL

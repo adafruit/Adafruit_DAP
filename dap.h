@@ -36,13 +36,24 @@
 /*- Includes ----------------------------------------------------------------*/
 #include <stdint.h>
 
+// Older Jaywalk board packages used the prototype DAP name.
+#if defined(ARDUINO_CH32V203G6_ADAFRUIT_JAYWALK_UF2) ||                        \
+    defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
+#define DAP_JAYWALK_UF2
+#endif
+#if defined(DAP_JAYWALK_UF2) ||                                                \
+    defined(ARDUINO_CH32V203G6_ADAFRUIT_JAYWALK) ||                            \
+    defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP)
+#define DAP_JAYWALK
+#endif
+
 /*- Prototypes --------------------------------------------------------------*/
 bool dap_init(int swclk, int swdio, int nreset);
 void dap_filter_request(uint8_t *req);
 void dap_process_request(uint8_t *req, uint8_t *resp);
 void dap_clock_test(int delay);
 void dap_setup_clock(int cycles);
-#if defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
+#ifdef DAP_JAYWALK_UF2
 void dap_adapter_select_fast_clock(void);
 #endif
 void dap_setup_min_clock_delay(int cycles);

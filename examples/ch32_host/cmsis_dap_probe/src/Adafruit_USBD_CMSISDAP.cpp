@@ -12,6 +12,7 @@
 #include "dap_usb_driver.h"
 #include "host_requests.h"
 #include "usb_functions.h"
+#include <dap_config.h>
 
 /*!
  * @brief Add the CMSIS-DAP interface and re-enumerate.
@@ -29,7 +30,11 @@ bool Adafruit_USBD_CMSISDAP::begin(void) {
   }
 #endif
   // Hosts find the probe by "CMSIS-DAP" in the interface string.
+#ifdef DAP_JAYWALK
+  setStringDescriptor(DAP_CONFIG_PRODUCT_STR);
+#else
   setStringDescriptor("Adafruit CMSIS-DAP v2");
+#endif
   TinyUSBDevice.setVersion(0x0210);
   if (!TinyUSBDevice.addInterface(*this)) {
     return false;

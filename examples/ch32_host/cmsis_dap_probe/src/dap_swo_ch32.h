@@ -1,6 +1,6 @@
 /*!
  * @file dap_swo_ch32.h
- * UART SWO capture for the CH32V203 DAP UART adapter (PA3 / USART2 RX).
+ * UART SWO capture for Adafruit Jaywalk (PA3 / USART2 RX).
  */
 #ifndef DAP_SWO_CH32_H
 #define DAP_SWO_CH32_H

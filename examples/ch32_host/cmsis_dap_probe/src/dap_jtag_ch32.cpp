@@ -1,4 +1,4 @@
-// Four-wire JTAG scans for OpenOCD on the CH32V203 DAP UART header.
+// Four-wire JTAG scans for OpenOCD on the Adafruit Jaywalk header.
 #include "dap_jtag_ch32.h"
 
 #ifdef DAP_HOST_HAS_JTAG

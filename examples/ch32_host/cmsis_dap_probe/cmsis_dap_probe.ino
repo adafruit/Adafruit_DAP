@@ -1,17 +1,15 @@
 // CMSIS-DAP debug probe on a CH32V203 host
 //
-// Turns the board into a USB debug probe for SWD targets
-// pyOCD, OpenOCD and other CMSIS-DAP v2 tools find it as
-// "Adafruit CMSIS-DAP v2". Its USB serial port is a
-// bridge to the target's UART
+// Adafruit Jaywalk appears as "Jaywalk UART CMSIS-DAP" in USB debug tools.
+// The QT Py exposes "Adafruit CMSIS-DAP v2" and bridges its target UART.
 //
 // Wiring (QT Py CH32V203 -> target):
 //   A3 -> SWDIO, A2 -> SWCLK, A0 -> nRESET
 //   TX -> target RX, RX -> target TX, GND -> GND
-// The DAP adapter's 10-pin header also supports four-wire JTAG scans.
+// Jaywalk's 10-pin header also supports four-wire JTAG scans.
 // For an ESP32-S3 configured for external JTAG, use Espressif OpenOCD:
 //   openocd -f interface/cmsis-dap.cfg -c "transport select jtag" -c "adapter speed 100" -f target/esp32s3.cfg
-// The adapter uses PA3 for UART SWO when debugging over SWD.
+// Jaywalk uses PA3 for UART SWO when debugging over SWD.
 // Its USB serial port supports 1200-baud touch to enter TinyUF2; the QT Py
 // UART bridge is disabled because PA2/PA3 are VTREF/SWO on this adapter.
 //
@@ -26,6 +24,7 @@
 #include <Adafruit_DAP.h>
 #include <Adafruit_TinyUSB.h>
 #include <dap.h>
+#include <dap_config.h>
 
 #include "src/Adafruit_CDC_UART_Bridge.h"
 #include "src/Adafruit_USBD_CMSISDAP.h"
@@ -72,8 +71,9 @@ void setup() {
   pixel.show();
 
   TinyUSBDevice.setManufacturerDescriptor("Adafruit");
-#if defined(PIN_DAP_SWDIO)
-  TinyUSBDevice.setProductDescriptor("CH32V203 DAP UART CMSIS-DAP");
+#ifdef DAP_JAYWALK
+  TinyUSBDevice.setID(0x239A, 0x8189);
+  TinyUSBDevice.setProductDescriptor(DAP_CONFIG_PRODUCT_STR);
 #else
   TinyUSBDevice.setProductDescriptor("QT Py CH32V203 CMSIS-DAP");
 #endif
@@ -81,7 +81,7 @@ void setup() {
 
   Serial.begin(115200); // USB serial port
 #if !defined(PIN_DAP_SWDIO)
-  // The QT Py bridge uses PA2/PA3, which are VTREF/SWO on the DAP adapter.
+  // The QT Py bridge uses PA2/PA3, which are VTREF/SWO on Jaywalk.
   bridge.begin(Serial); // UART starts at 115200 8N1
 #endif
 
@@ -93,7 +93,7 @@ void setup() {
 
 void loop() {
   usb_dap.task();
-#if defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
+#ifdef DAP_JAYWALK_UF2
   static bool touch1200Armed = false;
   if (Serial.baud() != 1200) {
     touch1200Armed = false;
