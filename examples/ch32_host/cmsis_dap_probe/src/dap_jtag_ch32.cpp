@@ -8,6 +8,13 @@
 
 static bool active;
 static uint32_t half_period_us = 5; // Default to at most 100 kHz.
+#if defined(DAP_JAYWALK_UF2) && defined(SYSCLK_FREQ_96MHz_HSI)
+#define JAYWALK_FAST_JTAG
+static uint32_t clock_hz = 100000;
+static_assert(PIN_DAP_SWCLK == PB3 && PIN_DAP_SWDIO == PA15 &&
+                  PIN_DAP_TDO == PB4 && PIN_DAP_TDI == PB5,
+              "JTAG fast path requires the Jaywalk pin mapping");
+#endif
 
 void dap_host_jtag_disconnect(void) {
   if (active) {
@@ -27,6 +34,64 @@ static bool clock_bit(void) {
   delayMicroseconds(half_period_us);
   DAP_CONFIG_SWCLK_TCK_clr();
   return tdo;
+}
+
+#ifdef JAYWALK_FAST_JTAG
+// TCK starts and ends low. Shift LSB first and sample TDO on each high
+// phase. SWJ_Sequence changes TMS instead of TDI and uses the same clock.
+template <unsigned low_pad, unsigned high_pad>
+static __attribute__((always_inline)) inline uint8_t
+shift_fast(uint32_t data, unsigned bits, GPIO_TypeDef *port, uint32_t pin) {
+  uint32_t captured = 0;
+  for (unsigned bit = 0; bit < bits; bit++) {
+    // The upper half of BSHR clears a pin; the lower half sets it.
+    unsigned shift = ((~data) & 1U) << 4;
+    port->BSHR = pin << shift;
+    __asm__ volatile(".rept %0\n nop\n .endr" :: "i"(low_pad) : "memory");
+    GPIOB->BSHR = GPIO_Pin_3;
+    captured |= ((GPIOB->INDR >> 4) & 1U) << bit;
+    data >>= 1;
+    __asm__ volatile(".rept %0\n nop\n .endr" :: "i"(high_pad) : "memory");
+    GPIOB->BCR = GPIO_Pin_3;
+  }
+  return captured;
+}
+
+// At nominal 96 MHz the 1, 2 and 4 MHz clocks take 96, 48 and 24 cycles.
+// The pads account for GPIO access, TDO sampling and the loop branch.
+// Keep the loop in fast flash so these measured timings hold.
+DAP_CONFIG_PERFORMANCE_ATTR __attribute__((noinline, noclone))
+static uint8_t shift_fast_byte(uint8_t data, uint8_t bits, GPIO_TypeDef *port,
+                               uint32_t pin) {
+  if (clock_hz >= 4000000) {
+    return shift_fast<0, 1>(data, bits, port, pin);
+  }
+  if (clock_hz >= 2000000) {
+    return shift_fast<13, 14>(data, bits, port, pin);
+  }
+  return shift_fast<37, 38>(data, bits, port, pin);
+}
+#endif
+
+static uint8_t shift_bits(uint8_t data, uint8_t bits, bool tms) {
+#ifdef JAYWALK_FAST_JTAG
+  if (clock_hz >= 1000000) {
+    return shift_fast_byte(data, bits, tms ? GPIOA : GPIOB,
+                           tms ? GPIO_Pin_15 : GPIO_Pin_5);
+  }
+#endif
+  uint8_t captured = 0;
+  for (uint8_t bit = 0; bit < bits; bit++) {
+    if (tms) {
+      DAP_CONFIG_SWDIO_TMS_write((data >> bit) & 1);
+    } else {
+      digitalWrite(PIN_DAP_TDI, (data >> bit) & 1);
+    }
+    if (clock_bit()) {
+      captured |= 1U << bit;
+    }
+  }
+  return captured;
 }
 
 static uint8_t sequence_bits(uint8_t info) {
@@ -61,14 +126,8 @@ static uint16_t jtag_sequence(const uint8_t *req, uint16_t len, uint8_t *resp) {
     uint8_t bits = sequence_bits(info);
     while (bits) {
       uint8_t tdi = req[offset++];
-      uint8_t tdo = 0;
       uint8_t n = bits < 8 ? bits : 8;
-      for (uint8_t bit = 0; bit < n; bit++) {
-        digitalWrite(PIN_DAP_TDI, (tdi >> bit) & 1);
-        if (clock_bit()) {
-          tdo |= 1U << bit;
-        }
-      }
+      uint8_t tdo = shift_bits(tdi, n, false);
       if (info & 0x80) {
         resp[out++] = tdo;
       }
@@ -122,6 +181,9 @@ uint16_t dap_host_jtag_request(uint8_t *req, uint16_t len, uint8_t *resp) {
                   (uint32_t(req[3]) << 16) | (uint32_t(req[4]) << 24);
     if (hz) {
       half_period_us = 1 + (500000U - 1) / hz;
+#ifdef JAYWALK_FAST_JTAG
+      clock_hz = hz;
+#endif
       resp[1] = DAP_OK;
     }
     if (active) {
@@ -156,9 +218,9 @@ uint16_t dap_host_jtag_request(uint8_t *req, uint16_t len, uint8_t *resp) {
       return 2;
     }
     DAP_CONFIG_SWCLK_TCK_clr();
-    for (unsigned i = 0; i < bits; i++) {
-      DAP_CONFIG_SWDIO_TMS_write(req[2 + i / 8] & (1U << (i % 8)));
-      clock_bit();
+    for (unsigned i = 0; i < bits; i += 8) {
+      unsigned remaining = bits - i;
+      shift_bits(req[2 + i / 8], remaining < 8 ? remaining : 8, true);
     }
     resp[1] = DAP_OK;
     return 2;
