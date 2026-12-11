@@ -34,6 +34,7 @@ public:
   bool begin(uint16_t swio, int16_t nreset, ErrorHandler handler = nullptr);
   bool begin(int swclk, int swdio, int nreset, ErrorHandler handler) override;
   bool targetConnect(uint32_t unused_clock = 50) override;
+  bool targetAttach();
 #if defined(ARDUINO_ARCH_CH32)
   void setRiseThreshold(uint32_t ns);
 #endif
@@ -53,7 +54,14 @@ public:
   bool protectBoot() override;
   bool unprotectBoot() override;
 
+  // Raw debug module access for probe sketches that pass a host tool's
+  // requests straight through. These skip the checks the flash calls make.
+  bool readDebugRegister(uint8_t reg, uint32_t &value);
+  bool readDebugRegisterOnce(uint8_t reg, uint32_t &value);
+  void writeDebugRegister(uint8_t reg, uint32_t value);
+
 private:
+  bool haltCore();
   // RISC-V debug module / WCH extension register addresses, not memory
   // addresses.
   enum : uint8_t {
