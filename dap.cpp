@@ -193,6 +193,8 @@ static bool dap_swd_data_phase;
 /*- Implementations ---------------------------------------------------------*/
 
 //-----------------------------------------------------------------------------
+// Keep the delay in fast flash even when the compiler does not inline it.
+DAP_CONFIG_PERFORMANCE_ATTR
 static inline void dap_delay_loop(int delay) {
   for (int i = 0; i < delay; i++) {
     asm("nop");
