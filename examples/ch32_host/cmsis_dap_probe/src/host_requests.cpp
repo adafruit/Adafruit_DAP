@@ -5,8 +5,9 @@
  * adjustments are made before a command reaches the engine:
  *
  * - DAP_TransferConfigure: idle cycles raised to DAP_HOST_MIN_IDLE_CYCLES
- * - DAP_SWJ_Clock: capped at DAP_HOST_MAX_CLOCK, then converted from Hz
- *   to the engine's delay count
+ * - DAP_SWJ_Clock: use the dedicated 4 MHz clock on the 96 MHz DAP adapter
+ *   for requests of at least 4 MHz; otherwise cap the delay-based clock
+ *   at DAP_HOST_MAX_CLOCK and convert Hz to the engine's delay count
  * - DAP_Info protocol version: reported as "1.10", the CMSIS-DAP version
  *   whose commands the engine implements
  *
@@ -77,8 +78,8 @@ static uint32_t swo_request(const uint8_t *req, uint16_t len, uint8_t *resp) {
     }
     return 2;
   case SWO_STATUS:
-    resp[1] = dap_swo_status();
     put32(&resp[2], dap_swo_available());
+    resp[1] = dap_swo_status(); // The count snapshot can latch an overrun.
     return 6;
   case SWO_DATA: {
     uint16_t count = len >= 3 ? req[1] | (req[2] << 8) : 0;

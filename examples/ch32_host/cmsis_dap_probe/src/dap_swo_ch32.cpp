@@ -6,6 +6,7 @@
 
 #ifdef DAP_HOST_HAS_SWO
 #include "ch32v20x.h"
+#include <string.h>
 
 static_assert(PIN_DAP_SWO == PA3, "SWO capture requires PA3 / USART2 RX");
 static volatile uint8_t trace_buffer[DAP_SWO_BUFFER_SIZE]
@@ -69,6 +70,8 @@ void dap_swo_stop(void) {
   NVIC_DisableIRQ(DMA1_Channel6_IRQn);
   DMA_Cmd(DMA1_Channel6, DISABLE);
   USART_DMACmd(USART2, USART_DMAReq_Rx, DISABLE);
+  // Preserve any error that arrived between the first sample and shutdown.
+  dap_swo_status();
   capturing = false;
 }
 
@@ -164,37 +167,53 @@ uint32_t dap_swo_available(void) {
 
 /*! @return CMSIS-DAP active/error/overrun bits; errors persist until next start. */
 uint8_t dap_swo_status(void) {
-  if (dma_error) {
+  if (dma_error || (capturing && DMA_GetFlagStatus(DMA1_FLAG_TE6))) {
     trace_errors |= DAP_SWO_ERROR;
   }
   if (capturing &&
       (USART2->STATR & (USART_FLAG_ORE | USART_FLAG_NE | USART_FLAG_FE))) {
     trace_errors |= DAP_SWO_ERROR;
   }
-  dap_swo_available();
   return trace_errors | (capturing ? DAP_SWO_ACTIVE : 0);
 }
 
 /*! @brief Drain captured trace bytes.
  * @param data Destination buffer.
  * @param count Maximum bytes to copy.
- * @return Bytes copied, or zero if DMA overwrote the source during copying.
+ * @return Number of intact bytes copied.
  */
 uint16_t dap_swo_read(uint8_t *data, uint16_t count) {
-  uint32_t available = dap_swo_available();
-  if (count > available) {
-    count = available;
-  }
-  for (uint16_t i = 0; i < count; i++) {
-    data[i] = trace_buffer[(trace_tail + i) % DAP_SWO_BUFFER_SIZE];
-  }
-  uint32_t head = trace_head();
-  if (head - trace_tail > DAP_SWO_BUFFER_SIZE) {
+  for (unsigned attempt = 0; attempt < 2; attempt++) {
+    uint32_t available = dap_swo_available();
+    uint16_t length = count;
+    if (length > available) {
+      length = available;
+    }
+    if (!length) {
+      return 0;
+    }
+    for (uint16_t i = 0; i < length; i++) {
+      data[i] = trace_buffer[(trace_tail + i) % DAP_SWO_BUFFER_SIZE];
+    }
+
+    uint32_t pending = trace_head() - trace_tail;
+    if (pending <= DAP_SWO_BUFFER_SIZE) {
+      trace_tail += length;
+      return length;
+    }
     trace_errors |= DAP_SWO_OVERRUN;
-    trace_tail = head - DAP_SWO_BUFFER_SIZE;
-    return 0;
+    uint32_t overwritten = pending - DAP_SWO_BUFFER_SIZE;
+    if (overwritten < length) {
+      // The suffix was still in the ring when the copy finished.
+      trace_tail += length;
+      memmove(data, data + overwritten, length - overwritten);
+      return length - overwritten;
+    }
+
+    // DMA replaced the whole copy. Allow 32 bytes (160 us at 2 Mbaud)
+    // before the writer catches the reader again, and retry once.
+    trace_tail += overwritten + 32;
   }
-  trace_tail += count;
-  return count;
+  return 0;
 }
 #endif

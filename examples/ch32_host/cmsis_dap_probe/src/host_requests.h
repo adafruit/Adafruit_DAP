@@ -11,8 +11,8 @@
 
 #include <stdint.h>
 
-/*! Highest SWD clock a host may set, in Hz. Faster clocks are unreliable
- *  on jumper wires with the CH32V203's 2 MHz output edges. */
+/*! Limit in Hz for the delay-based SWD clock used with jumper wires.
+ *  The 96 MHz DAP adapter also supports a separate 4 MHz mode. */
 #define DAP_HOST_MAX_CLOCK 1000000UL
 
 /*! Minimum idle cycles after each transfer: an STM32F405 needs 2 with the
