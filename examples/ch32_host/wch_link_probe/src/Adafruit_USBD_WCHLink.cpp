@@ -429,8 +429,17 @@ bool Adafruit_USBD_WCHLink::writeVerified(uint8_t reg, uint32_t value) {
 bool Adafruit_USBD_WCHLink::restoreDebugState(void) {
   bool ok = true;
   for (uint32_t i = 0; i < _savedCoreCount; i++) {
+    // An idle debug module also looks like a completed command, and a lost
+    // SWIO write of COMMAND leaves it idle. Read the register back to confirm
+    // the restore ran. DATA0 is set to a different value first, so a lost
+    // read command cannot pass. DATA0 itself is restored below.
+    uint32_t back;
     if (!writeVerified(DATA0, _savedCoreRegisters[i]) ||
-        !runAbstract(WRITE_CORE_REGISTER | SAVED_CORE_REGISTERS[i])) {
+        !runAbstract(WRITE_CORE_REGISTER | SAVED_CORE_REGISTERS[i]) ||
+        !writeVerified(DATA0, ~_savedCoreRegisters[i]) ||
+        !runAbstract(READ_CORE_REGISTER | SAVED_CORE_REGISTERS[i]) ||
+        !_programmer->readDebugRegister(DATA0, back) ||
+        back != _savedCoreRegisters[i]) {
       ok = false;
     }
   }
@@ -596,6 +605,7 @@ void Adafruit_USBD_WCHLink::handleProgram(uint8_t subcommand) {
     _dataMode = DATA_IDLE;
     _writeFailed = false;
     if (writeFailed) {
+      _failed = true;
       replyError(PROGRAM);
     } else {
       replyByte(PROGRAM, subcommand);
