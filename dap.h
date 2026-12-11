@@ -55,6 +55,7 @@ void dap_clock_test(int delay);
 void dap_setup_clock(int cycles);
 #ifdef DAP_JAYWALK_UF2
 void dap_adapter_select_fast_clock(void);
+bool dap_adapter_select_swd_clock(uint32_t hz);
 #endif
 void dap_setup_min_clock_delay(int cycles);
 

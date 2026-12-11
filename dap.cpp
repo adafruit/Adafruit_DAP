@@ -280,52 +280,99 @@ static uint32_t dap_swd_read_fast(int size) {
 
 //-----------------------------------------------------------------------------
 #ifdef DAP_JAYWALK_UF2
-// At 96 MHz each SWCLK period has 24 core cycles. Read, write, and idle
-// loops need different padding because their GPIO and loop overhead differs.
-// These pad counts were measured on Adafruit Jaywalk rev A with a 10-pin
-// ribbon.
+// At 96 MHz the 4 MHz loops below have 24 cycles per bit. The 2 and 1 MHz
+// settings add 12 and 36 cycles to each half-period respectively.
+// Read, write and idle have different GPIO and loop overhead.
 static_assert(PIN_DAP_SWCLK == PB3 && PIN_DAP_SWDIO == PA15,
               "SWD fast path requires the Adafruit Jaywalk pin mapping");
-#define SWD_PHASE_DELAY(n) __asm__ volatile(".rept " #n "\n nop\n .endr" ::: "memory")
-DAP_CONFIG_PERFORMANCE_ATTR
-static void dap_adapter_clock(int count) {
+#define SWD_PHASE_DELAY(n)                                                     \
+  __asm__ volatile(".rept %0\n nop\n .endr" : : "i"(n) : "memory")
+static uint8_t adapter_half_pad;
+
+static inline __attribute__((always_inline)) void
+dap_adapter_clock_bits(int count, unsigned pad) {
   while (count-- > 0) {
     GPIOB->BCR = GPIO_Pin_3;
-    SWD_PHASE_DELAY(11);
+    SWD_PHASE_DELAY(11 + pad);
     GPIOB->BSHR = GPIO_Pin_3;
-    SWD_PHASE_DELAY(6);
+    SWD_PHASE_DELAY(6 + pad);
   }
 }
-DAP_CONFIG_PERFORMANCE_ATTR
-static void dap_adapter_write(uint32_t value, int count) {
+static inline __attribute__((always_inline)) void
+dap_adapter_write_bits(uint32_t value, int count, unsigned pad) {
   while (count-- > 0) {
     GPIOB->BCR = GPIO_Pin_3;
     // The upper half of BSHR clears pins; the lower half sets them.
     uint32_t shift = ((~value) & 1U) << 4;
     GPIOA->BSHR = ((uint32_t)GPIO_Pin_15) << shift;
-    SWD_PHASE_DELAY(9);
+    SWD_PHASE_DELAY(9 + pad);
     GPIOB->BSHR = GPIO_Pin_3;
     value >>= 1;
-    SWD_PHASE_DELAY(2);
+    SWD_PHASE_DELAY(2 + pad);
+  }
+}
+static inline __attribute__((always_inline)) uint32_t
+dap_adapter_read_bits(int count, unsigned pad) {
+  uint32_t value = 0;
+  for (int bit = 0; bit < count; bit++) {
+    GPIOB->BCR = GPIO_Pin_3;
+    SWD_PHASE_DELAY(8 + pad);
+    uint32_t sample = GPIOA->INDR;
+    GPIOB->BSHR = GPIO_Pin_3;
+    value |= ((sample >> 15) & 1) << bit;
+    SWD_PHASE_DELAY(3 + pad);
+  }
+  return value;
+}
+// Dispatch once per transfer so the bit loops have constant instruction
+// counts. Keep the generated loops in the first 32 KB of flash.
+DAP_CONFIG_PERFORMANCE_ATTR
+static void dap_adapter_clock(int count) {
+  if (adapter_half_pad == 0) {
+    dap_adapter_clock_bits(count, 0);
+  } else if (adapter_half_pad == 12) {
+    dap_adapter_clock_bits(count, 12);
+  } else {
+    dap_adapter_clock_bits(count, 36);
+  }
+}
+DAP_CONFIG_PERFORMANCE_ATTR
+static void dap_adapter_write(uint32_t value, int count) {
+  if (adapter_half_pad == 0) {
+    dap_adapter_write_bits(value, count, 0);
+  } else if (adapter_half_pad == 12) {
+    dap_adapter_write_bits(value, count, 12);
+  } else {
+    dap_adapter_write_bits(value, count, 36);
   }
 }
 DAP_CONFIG_PERFORMANCE_ATTR
 static uint32_t dap_adapter_read(int count) {
-  uint32_t value = 0;
-  for (int bit = 0; bit < count; bit++) {
-    GPIOB->BCR = GPIO_Pin_3;
-    SWD_PHASE_DELAY(8);
-    uint32_t sample = GPIOA->INDR;
-    GPIOB->BSHR = GPIO_Pin_3;
-    value |= ((sample >> 15) & 1) << bit;
-    SWD_PHASE_DELAY(2);
+  if (adapter_half_pad == 0) {
+    return dap_adapter_read_bits(count, 0);
+  } else if (adapter_half_pad == 12) {
+    return dap_adapter_read_bits(count, 12);
   }
-  return value;
+  return dap_adapter_read_bits(count, 36);
 }
 void dap_adapter_select_fast_clock(void) {
+  adapter_half_pad = 0;
   dap_swd_clock = dap_adapter_clock;
   dap_swd_write = dap_adapter_write;
   dap_swd_read = dap_adapter_read;
+}
+
+bool dap_adapter_select_swd_clock(uint32_t hz) {
+  if (SystemCoreClock != 96000000 || hz < 1000000) {
+    return false;
+  }
+  dap_adapter_select_fast_clock();
+  if (hz < 2000000) {
+    adapter_half_pad = 36;
+  } else if (hz < 4000000) {
+    adapter_half_pad = 12;
+  }
+  return true;
 }
 #endif
 
