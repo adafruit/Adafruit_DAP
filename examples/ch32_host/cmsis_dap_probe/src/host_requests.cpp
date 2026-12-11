@@ -5,17 +5,20 @@
  * adjustments are made before a command reaches the engine:
  *
  * - DAP_TransferConfigure: idle cycles raised to DAP_HOST_MIN_IDLE_CYCLES
- * - DAP_SWJ_Clock: capped at DAP_HOST_MAX_CLOCK, then converted from Hz
- *   to the engine's delay count
+ * - DAP_SWJ_Clock: use the dedicated 4 MHz clock on the 96 MHz DAP adapter
+ *   for requests of at least 4 MHz; otherwise cap the delay-based clock
+ *   at DAP_HOST_MAX_CLOCK and convert Hz to the engine's delay count
  * - DAP_Info protocol version: reported as "1.10", the CMSIS-DAP version
  *   whose commands the engine implements
  *
  */
 
 #include "host_requests.h"
+#include "dap_swo_ch32.h"
 #include <Arduino.h>
 #include <Adafruit_DAP.h>
 #include <dap.h>
+#include <dap_config.h>
 
 // CH32V203 SWD timing, measured: per half SWCLK period, about 56 CPU cycles
 // plus 5.06 per delay unit. Rounded so SWCLK stays at or below the request.
@@ -31,6 +34,77 @@ static void put32(uint8_t *p, uint32_t v) {
   p[1] = v >> 8;
   p[2] = v >> 16;
   p[3] = v >> 24;
+}
+
+#ifdef DAP_HOST_HAS_SWO
+// Trace uses the existing command endpoint.
+static uint8_t swo_transport;
+static uint8_t swo_mode;
+
+/*! @brief Handle a SWO request, or return zero for another command.
+ * @param req Request packet.
+ * @param len Received length in bytes.
+ * @param resp Response packet.
+ * @return Response length, or zero if not a SWO command.
+ */
+static uint32_t swo_request(const uint8_t *req, uint16_t len, uint8_t *resp) {
+  resp[0] = req[0];
+  switch (req[0]) {
+  case SWO_TRANSPORT:
+  case SWO_MODE:
+    // Transport: 0 = none, 1 = DAP_SWO_Data. Mode: 0 = off, 1 = UART.
+    resp[1] = DAP_ERROR;
+    if (len >= 2 && req[1] <= 1) {
+      dap_swo_stop();
+      if (req[0] == SWO_TRANSPORT) {
+        swo_transport = req[1];
+      } else {
+        swo_mode = req[1];
+      }
+      resp[1] = DAP_OK;
+    }
+    return 2;
+  case SWO_BAUDRATE:
+    put32(&resp[1], len >= 5 ? dap_swo_baudrate(get32(&req[1])) : 0);
+    return 5;
+  case SWO_CONTROL:
+    resp[1] = DAP_ERROR;
+    if (len >= 2 && req[1] == 0) {
+      dap_swo_stop();
+      resp[1] = DAP_OK;
+    } else if (len >= 2 && req[1] == 1 && swo_transport == 1 &&
+               swo_mode == 1 && dap_swo_start()) {
+      resp[1] = DAP_OK;
+    }
+    return 2;
+  case SWO_STATUS:
+    put32(&resp[2], dap_swo_available());
+    resp[1] = dap_swo_status(); // The count snapshot can latch an overrun.
+    return 6;
+  case SWO_DATA: {
+    uint16_t count = len >= 3 ? req[1] | (req[2] << 8) : 0;
+    if (count > DAP_CONFIG_PACKET_SIZE - 4) {
+      count = DAP_CONFIG_PACKET_SIZE - 4;
+    }
+    count = dap_swo_read(&resp[4], count);
+    resp[1] = dap_swo_status();
+    resp[2] = count;
+    resp[3] = count >> 8;
+    return 4 + count;
+  }
+  default:
+    return 0;
+  }
+}
+#endif
+
+/*! @brief Release trace capture when USB or the debug session disconnects. */
+void dap_host_disconnect(void) {
+#ifdef DAP_HOST_HAS_SWO
+  dap_swo_stop();
+  swo_transport = 0;
+  swo_mode = 0;
+#endif
 }
 
 // SWCLK in Hz -> engine delay count
@@ -103,12 +177,39 @@ static uint32_t response_length(const uint8_t *req, uint16_t len,
  * @return Response length (0: send no response).
  */
 uint32_t dap_host_request(uint8_t *request, uint16_t len, uint8_t *response) {
+  if (!len) {
+    return 0;
+  }
+  if (request[0] == ID_DAP_DISCONNECT) {
+    dap_host_disconnect();
+  }
+#ifdef DAP_HOST_HAS_SWO
+  uint32_t swo_length = swo_request(request, len, response);
+  if (swo_length) {
+    return swo_length;
+  }
+  if (len >= 2 && request[0] == ID_DAP_INFO &&
+      request[1] == SWO_INFO_BUFFER_SIZE) {
+    response[0] = ID_DAP_INFO;
+    response[1] = 4;
+    put32(&response[2], DAP_SWO_BUFFER_SIZE);
+    return 6;
+  }
+#endif
   if (len >= 2 && request[0] == ID_DAP_TRANSFER_CONFIGURE &&
       request[1] < DAP_HOST_MIN_IDLE_CYCLES) {
     request[1] = DAP_HOST_MIN_IDLE_CYCLES;
   }
   if (len >= 5 && request[0] == ID_DAP_SWJ_CLOCK) {
     uint32_t hz = get32(&request[1]);
+#if defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
+    if (hz >= 4000000 && SystemCoreClock == 96000000) {
+      dap_adapter_select_fast_clock();
+      response[0] = ID_DAP_SWJ_CLOCK;
+      response[1] = DAP_OK;
+      return 2;
+    }
+#endif
     if (hz > DAP_HOST_MAX_CLOCK) {
       hz = DAP_HOST_MAX_CLOCK;
     }
@@ -118,6 +219,11 @@ uint32_t dap_host_request(uint8_t *request, uint16_t len, uint8_t *response) {
 
   if (len >= 2 && request[0] == ID_DAP_INFO) {
     uint8_t id = request[1];
+#ifdef DAP_HOST_HAS_SWO
+    if (id == DAP_INFO_CAPABILITIES) {
+      response[2] |= 1 << 2; // UART SWO; no Manchester or dedicated endpoint.
+    }
+#endif
     if (id == 0x04) {
       static const char version[] = "1.10"; // CMSIS-DAP protocol version
       response[1] = sizeof(version);        // length, including the NUL

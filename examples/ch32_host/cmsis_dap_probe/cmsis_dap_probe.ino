@@ -8,6 +8,9 @@
 // Wiring (QT Py CH32V203 -> target):
 //   A3 -> SWDIO, A2 -> SWCLK, A0 -> nRESET
 //   TX -> target RX, RX -> target TX, GND -> GND
+// The DAP adapter board uses its built-in SWD header and PA3 for UART SWO.
+// Its USB serial port supports 1200-baud touch to enter TinyUF2; the QT Py
+// UART bridge is disabled because PA2/PA3 are VTREF/SWO on this adapter.
 //
 // Tools > USB support: "Adafruit TinyUSB with USBD".
 // NeoPixel: blue = waiting for the PC, green = ready, white flicker = SWD
@@ -31,32 +34,78 @@
 #error "Select Tools > USB support > 'Adafruit TinyUSB with USBD'"
 #endif
 
+#if defined(PIN_DAP_SWDIO)
+#define SWDIO PIN_DAP_SWDIO
+#define SWCLK PIN_DAP_SWCLK
+#define SWRST PIN_DAP_RESET
+#define PROBE_NEOPIXEL_PIN PIN_NEOPIXEL
+#else
 #define SWDIO A3
 #define SWCLK A2
 #define SWRST A0
+#define PROBE_NEOPIXEL_PIN PA4
+#endif
 
 Adafruit_USBD_CMSISDAP usb_dap;
 Adafruit_CDC_UART_Bridge bridge;
-Adafruit_NeoPixel pixel(1, PA4, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel pixel(1, PROBE_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
 
 void setup() {
+  TinyUSBDevice.detach();
+#if defined(PIN_DAP_SWDIO)
+  RCC_APB2PeriphClockCmd(RCC_APB2Periph_AFIO, ENABLE);
+  GPIO_PinRemapConfig(GPIO_Remap_SWJ_Disable, ENABLE);
+  pinMode(LED_RX, OUTPUT);
+  pinMode(LED_TX, OUTPUT);
+  digitalWrite(LED_RX, LOW);
+  digitalWrite(LED_TX, LOW);
+  pinMode(PIN_DAP_SWO, INPUT);
+  pinMode(PIN_DAP_TDO, INPUT);
+  pinMode(PIN_DAP_TDI, INPUT);
+  pinMode(PA2, INPUT);
+#endif
   pixel.begin();
   pixel.setPixelColor(0, pixel.Color(0, 0, 20));
   pixel.show();
 
   TinyUSBDevice.setManufacturerDescriptor("Adafruit");
+#if defined(PIN_DAP_SWDIO)
+  TinyUSBDevice.setProductDescriptor("CH32V203 DAP UART CMSIS-DAP");
+#else
   TinyUSBDevice.setProductDescriptor("QT Py CH32V203 CMSIS-DAP");
+#endif
+  TinyUSBDevice.setDeviceVersion(0x0103);
 
   Serial.begin(115200); // USB serial port
+#if !defined(PIN_DAP_SWDIO)
+  // The QT Py bridge uses PA2/PA3, which are VTREF/SWO on the DAP adapter.
   bridge.begin(Serial); // UART starts at 115200 8N1
+#endif
 
   dap_init(SWCLK, SWDIO, SWRST);
   usb_dap.begin(); // adds the CMSIS-DAP interface and re-enumerates
+  delay(100);
+  TinyUSBDevice.attach();
 }
 
 void loop() {
   usb_dap.task();
+#if defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
+  static bool touch1200Armed = false;
+  if (Serial.baud() != 1200) {
+    touch1200Armed = false;
+  } else if (Serial.dtr()) {
+    touch1200Armed = true;
+  } else if (touch1200Armed) {
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_BKP | RCC_APB1Periph_PWR, ENABLE);
+    PWR->CTLR |= PWR_CTLR_DBP;
+    BKP->DATAR10 = 0xf016; // TinyUF2 double-tap magic.
+    NVIC_SystemReset();
+  }
+#endif
+#if !defined(PIN_DAP_SWDIO)
   bridge.task();
+#endif
 
   // Status LED
   static uint32_t last_led = 0;
@@ -74,7 +123,11 @@ void loop() {
                now - bridge.lastActivityMillis() < 50) {
       color = blink ? pixel.Color(15, 0, 20) : pixel.Color(0, 20, 0);
     }
-    pixel.setPixelColor(0, color);
-    pixel.show();
+    static uint32_t last_color = UINT32_MAX;
+    if (color != last_color) {
+      last_color = color;
+      pixel.setPixelColor(0, color);
+      pixel.show();
+    }
   }
 }
