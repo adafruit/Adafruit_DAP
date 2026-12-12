@@ -42,9 +42,14 @@ void dap_filter_request(uint8_t *req);
 void dap_process_request(uint8_t *req, uint8_t *resp);
 void dap_clock_test(int delay);
 void dap_setup_clock(int cycles);
-#if defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
+#if defined(ARDUINO_CH32V203G6_ADAFRUIT_JAYWALK_UF2) ||                        \
+    defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
+#define DAP_JAYWALK_UF2
 void dap_adapter_select_fast_clock(void);
 #endif
+// Select the fastest calibrated Jaywalk SWD clock at or below hz (1/2/4 MHz).
+// Returns false without changing the clock when the board, pins or rate differ.
+bool dap_adapter_select_swd_clock(uint32_t hz);
 void dap_setup_min_clock_delay(int cycles);
 
 #endif // _DAP_H_

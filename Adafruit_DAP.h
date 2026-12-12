@@ -62,6 +62,7 @@ enum {
   ID_DAP_JTAG_SEQUENCE = 0x14,
   ID_DAP_JTAG_CONFIGURE = 0x15,
   ID_DAP_JTAG_IDCODE = 0x16,
+  ID_DAP_INVALID = 0xff,
 };
 
 enum {
