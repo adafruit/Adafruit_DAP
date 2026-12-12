@@ -5,8 +5,8 @@
  * adjustments are made before a command reaches the engine:
  *
  * - DAP_TransferConfigure: idle cycles raised to DAP_HOST_MIN_IDLE_CYCLES
- * - DAP_SWJ_Clock: use the dedicated 4 MHz clock on the 96 MHz DAP adapter
- *   for requests of at least 4 MHz; otherwise cap the delay-based clock
+ * - DAP_SWJ_Clock: use the calibrated 1, 2 or 4 MHz clock on 96 MHz Jaywalk
+ *   for requests of at least 1 MHz; otherwise cap the delay-based clock
  *   at DAP_HOST_MAX_CLOCK and convert Hz to the engine's delay count
  * - DAP_Info protocol version: reported as "1.10", the CMSIS-DAP version
  *   whose commands the engine implements
@@ -120,9 +120,6 @@ static uint32_t clock_delay(uint32_t hz) {
          DELAY_LOOP_CYCLES;
 }
 
-// Response to an unknown command (CMSIS-DAP)
-static const uint8_t ID_DAP_INVALID = 0xFF;
-
 // CMSIS-DAP request bits (DAP_Transfer / DAP_TransferBlock)
 static const uint8_t TRANSFER_RnW = 1 << 1;
 static const uint8_t TRANSFER_MATCH_VALUE = 1 << 4;
@@ -202,14 +199,11 @@ uint32_t dap_host_request(uint8_t *request, uint16_t len, uint8_t *response) {
   }
   if (len >= 5 && request[0] == ID_DAP_SWJ_CLOCK) {
     uint32_t hz = get32(&request[1]);
-#if defined(ARDUINO_CH32V203G6_ADAFRUIT_DAP_UF2)
-    if (hz >= 4000000 && SystemCoreClock == 96000000) {
-      dap_adapter_select_fast_clock();
+    if (dap_adapter_select_swd_clock(hz)) {
       response[0] = ID_DAP_SWJ_CLOCK;
       response[1] = DAP_OK;
       return 2;
     }
-#endif
     if (hz > DAP_HOST_MAX_CLOCK) {
       hz = DAP_HOST_MAX_CLOCK;
     }

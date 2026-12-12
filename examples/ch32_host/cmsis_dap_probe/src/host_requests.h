@@ -12,7 +12,7 @@
 #include <stdint.h>
 
 /*! Limit in Hz for the delay-based SWD clock used with jumper wires.
- *  The 96 MHz DAP adapter also supports a separate 4 MHz mode. */
+ *  The 96 MHz Jaywalk also supports calibrated 1, 2, and 4 MHz clocks. */
 #define DAP_HOST_MAX_CLOCK 1000000UL
 
 /*! Minimum idle cycles after each transfer: an STM32F405 needs 2 with the
