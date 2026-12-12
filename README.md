@@ -31,7 +31,7 @@ takes to rise through the internal pull-up. `setRiseThreshold(ns)` sets the
 cutoff (default 1140 ns). Tested on a QT Py CH32V203 with SWIO on A3 and RESET
 on A0, programming a Metro CH32V407 over a 15 cm ribbon.
 
-For a fixture that programs a target directly, use `Adafruit_DAP_CH32`. The [Raspberry Pi Pico example](examples/ch32/flash_from_header) programs an embedded image over SWIO. The [serial-fed programmer](examples/ch32/flash_from_serial) uses a CH32V203 host to program an image supplied by a PC.
+For a fixture that programs a target directly, use `Adafruit_DAP_CH32`. The [Raspberry Pi Pico example](examples/ch32/flash_from_header) programs an embedded image over SWIO.
 
 The common programming sequence is `begin(swio, reset)`, `targetConnect()`,
 `select(&id)`, `program_start(address, length)`, `programFlash(...)`, and
