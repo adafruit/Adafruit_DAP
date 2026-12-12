@@ -9,7 +9,7 @@ This is mostly a re-mix of Alex Taradovs excellent Free-DAP code @ https://githu
 
 The WCH CH32V203 also works as host, with the WCH Arduino core: SWD on A3 (SWDIO) / A2 (SWCLK), nRESET on A0, see `examples/stm32/stm32f4_test`. It uses register-level pin access with slow (2 MHz) output edges and 2 idle cycles per SWD transfer.
 
-For CMSIS-DAP and WCH-LinkE USB probe firmware, see [Adafruit Jaywalk](https://github.com/adafruit/Adafruit_Jaywalk).
+The [Adafruit Jaywalk library](https://github.com/adafruit/Adafruit_Jaywalk) hosts the [four USB probe and programmer sketches](https://github.com/adafruit/Adafruit_Jaywalk/tree/e9d1ab578d6ae0ab14e6a018beaebbf7439431ab/examples) for CMSIS-DAP, WCH-LinkE, STM32F4 drag-and-drop and serial-fed CH32 programming.
 
 Target drivers support the ATSAMD, nRF, STM and CH32V407/CH32V467 series. Contributions for other targets are welcome.
 
