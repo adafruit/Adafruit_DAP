@@ -71,7 +71,6 @@ bool Adafruit_USBD_CMSISDAP::mounted(void) { return dap_usb_mounted(); }
 /*! @brief Run at most one waiting command. Call from loop(). */
 void Adafruit_USBD_CMSISDAP::task(void) {
   if (!mounted()) {
-    dap_host_disconnect();
     return;
   }
   uint8_t *req = nullptr;

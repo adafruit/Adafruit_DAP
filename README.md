@@ -9,6 +9,8 @@ This is mostly a re-mix of Alex Taradovs excellent Free-DAP code @ https://githu
 
 The WCH CH32V203 also works as host, with the WCH Arduino core: SWD on A3 (SWDIO) / A2 (SWCLK), nRESET on A0, see `examples/stm32/stm32f4_test`. It uses register-level pin access with slow (2 MHz) output edges and 2 idle cycles per SWD transfer.
 
+For a USB debug probe, use the [QT Py CH32V203 example](examples/ch32_host/cmsis_dap_probe) for SWD and a UART bridge, or the [Adafruit Jaywalk library](https://github.com/adafruit/Adafruit_Jaywalk) for SWD, JTAG, SWO, and WCH-LinkE-compatible USB probe firmware.
+
 Target drivers support the ATSAMD, nRF, STM and CH32V407/CH32V467 series. Contributions for other targets are welcome.
 
 Other ARM chips should be (easily?) supportable. Copy Adafruit_DAP_SAM to a new file and make changes to support your favorite SWD-programmable chip.
@@ -28,6 +30,8 @@ needs no external pull-up: each bit is read from how long the released line
 takes to rise through the internal pull-up. `setRiseThreshold(ns)` sets the
 cutoff (default 1140 ns). Tested on a QT Py CH32V203 with SWIO on A3 and RESET
 on A0, programming a Metro CH32V407 over a 15 cm ribbon.
+
+For a fixture that programs a target directly, use `Adafruit_DAP_CH32`. The [Raspberry Pi Pico example](examples/ch32/flash_from_header) programs an embedded image over SWIO. The [serial-fed programmer](examples/ch32_host/flash_from_serial) uses a CH32V203 host to program an image supplied by a PC.
 
 The common programming sequence is `begin(swio, reset)`, `targetConnect()`,
 `select(&id)`, `program_start(address, length)`, `programFlash(...)`, and
