@@ -935,6 +935,39 @@ static void dap_swj_sequence(uint8_t *req, uint8_t *resp) {
 }
 
 //-----------------------------------------------------------------------------
+bool dap_swd_sequence(uint8_t info, uint8_t *data, bool last) {
+  if (dap_port != DAP_PORT_SWD || (info & 0x40)) {
+    return false;
+  }
+  bool capture = (info & 0x80) != 0;
+  int bits = info & 0x3f;
+  if (!bits) {
+    bits = 64;
+  }
+  if (capture) {
+    DAP_CONFIG_SWDIO_TMS_in();
+  } else {
+    DAP_CONFIG_SWDIO_TMS_out();
+  }
+  while (bits > 0) {
+    int count = bits < 8 ? bits : 8;
+    if (capture) {
+      *data = dap_swd_read(count);
+    } else {
+      dap_swd_write(*data, count);
+    }
+    data++;
+    bits -= count;
+  }
+  // A following command expects to own SWDIO. Keep it released between
+  // adjacent input sequences in the same command.
+  if (capture && last) {
+    DAP_CONFIG_SWDIO_TMS_out();
+  }
+  return true;
+}
+
+//-----------------------------------------------------------------------------
 static void dap_swd_configure(uint8_t *req, uint8_t *resp) {
 #ifdef DAP_CONFIG_ENABLE_SWD
   uint8_t data = req[0];
