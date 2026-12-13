@@ -36,10 +36,21 @@
 /*- Includes ----------------------------------------------------------------*/
 #include <stdint.h>
 
+/*! CMSIS-DAP opcode for a sequence of SWDIO input and output operations. */
+#define ID_DAP_SWD_SEQUENCE 0x1d
+
 /*- Prototypes --------------------------------------------------------------*/
 bool dap_init(int swclk, int swdio, int nreset);
 void dap_filter_request(uint8_t *req);
 void dap_process_request(uint8_t *req, uint8_t *resp);
+/*! @brief Shift one CMSIS-DAP sequence using the current SWD clock.
+ * @param info Sequence descriptor (bit 7 captures, bits 0-5 give the clock
+ * count, with zero encoding 64).
+ * @param data Output bytes to send, or storage for captured bytes, LSB first.
+ * @param last True for the final sequence in a command.
+ * @return True on success, false if SWD is disconnected or info is invalid.
+ */
+bool dap_swd_sequence(uint8_t info, uint8_t *data, bool last);
 void dap_clock_test(int delay);
 void dap_setup_clock(int cycles);
 #if defined(ARDUINO_CH32V203G6_ADAFRUIT_JAYWALK_UF2) ||                        \
